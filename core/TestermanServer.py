@@ -29,6 +29,7 @@ import Versions
 import WebServices
 import WebServer
 import WebClientServer
+import RestApis
 import TestermanClient
 
 import logging
@@ -50,6 +51,7 @@ else:
 	import SimpleXMLRPCServer
 
 import SocketServer
+import BaseHTTPServer
 
 
 cm = ConfigManager.instance()
@@ -204,17 +206,38 @@ class UpdateMetadataWrapper:
 # XML-RPC: Ws Interface implementation
 ################################################################################
 
-class RequestHandler(WebServer.WebApplicationDispatcherMixIn, SimpleXMLRPCServer.SimpleXMLRPCRequestHandler):
+class XMLRPCWebApplication(WebServer.WebApplicationBase, SimpleXMLRPCServer.SimpleXMLRPCDispatcher):
 	"""
-	This custom handler is able to manage XML-RPC requests (POST)
-	but also supports file serving via GET.
-	The do_GET implementation is provided by WebServer.WebApplicationDispatcherMixIn
+	A wrapper that allows to declare a XMLRPC "server" (based on standard Python SimpleXMLRPCServer lib)
+	into the local Testerman web application framework.
+	"""
+	def __init__(self):
+		SimpleXMLRPCServer.SimpleXMLRPCDispatcher.__init__(self, allow_none = True, encoding = None)
+		WebServer.WebApplicationBase.__init__(self)
+		self.register_instance(WebServices)
+	
+	def do_POST(self, data):
+		getLogger().debug("XMLRPC data: " + data)
+		response = self._marshaled_dispatch(data)
+		self.request.sendResponse(200)
+		self.request.sendHeader('Content-Type', 'text/xml')
+		self.request.sendHeader('Content-Length', len(response))
+		self.request.endHeaders()
+		self.request.write(response)
+		self.request.flush()
+		
+
+class RequestHandler(WebServer.WebApplicationDispatcherRequestHandler):
+	"""
+	Custom handler that 
 	"""
 	protocol_version = "HTTP/1.1" # Support for keep alive 
 	pass
 
-class XmlRpcServer(SocketServer.ThreadingMixIn, SimpleXMLRPCServer.SimpleXMLRPCServer):
+class EmbeddedWebServer(SocketServer.ThreadingMixIn, BaseHTTPServer.HTTPServer):
 	allow_reuse_address = True
+	def __init__(self, address):
+		BaseHTTPServer.HTTPServer.__init__(self, address, WebServer.WebApplicationDispatcherRequestHandler)
 	def handle_request_with_timeout(self, timeout):
 		"""
 		A handle_request reimplementation, with a timeout support
@@ -224,42 +247,47 @@ class XmlRpcServer(SocketServer.ThreadingMixIn, SimpleXMLRPCServer.SimpleXMLRPCS
 		if r:
 			self.handle_request()
 
-class XmlRpcServerThread(threading.Thread):
+class WebServerThread(threading.Thread):
 	def __init__(self):
 		threading.Thread.__init__(self)
 		self._stopEvent = threading.Event()
 		address = (cm.get("interface.ws.ip"), cm.get("interface.ws.port"))
-		self._server = XmlRpcServer(address, RequestHandler, allow_none = True)
+		self._server = EmbeddedWebServer(address)
+		
 		serverUrl = "http://%s:%s" % ((cm.get("interface.ws.ip") in ['', "0.0.0.0"] and "localhost") or cm.get("interface.ws.ip") , cm.get("interface.ws.port"))
 		client = TestermanClient.Client(name = "Embedded Testerman WebClient", userAgent = "WebClient/%s" % WebClientServer.VERSION, serverUrl = serverUrl)
+		
 		getLogger().info("Embedded WCS using serverUrl: %s" % serverUrl)
 		# Register applications in this server
-		WebServer.WebApplicationDispatcherMixIn.registerApplication("/", TestermanWebApplication, 
+		
+		# XMLRPC "application"
+		WebServer.WebApplicationDispatcherRequestHandler.registerApplication("/RPC2", XMLRPCWebApplication)
+		
+		WebServer.WebApplicationDispatcherRequestHandler.registerApplication("/", TestermanWebApplication, 
 			documentRoot = cm.get("testerman.web.document_root"), 
 			debug = cm.get("ts.debug"),
 			theme = cm.get("ts.webui.theme"))
-		WebServer.WebApplicationDispatcherMixIn.registerApplication("/webclient", WebClientServer.WebClientApplication, 
+		WebServer.WebApplicationDispatcherRequestHandler.registerApplication("/webclient", WebClientServer.WebClientApplication, 
 			documentRoot = cm.get("testerman.webclient.document_root"), 
 			testermanClient = client, 
 			debug = cm.get("ts.debug"),
 			authenticationRealm = 'Testerman WebClient',
 			theme = cm.get("wcs.webui.theme"))
-		WebServer.WebApplicationDispatcherMixIn.registerApplication('/websocket', WebClientServer.XcApplication, 
+		WebServer.WebApplicationDispatcherRequestHandler.registerApplication('/websocket', WebClientServer.XcApplication, 
 			testermanServerUrl = serverUrl,
 			debug = cm.get("ts.debug"))
+		# Also register a REST-like API for Ws
+		WebServer.WebApplicationDispatcherRequestHandler.registerApplication('/api', RestApis.WsApiApplication, debug = cm.get("ts.debug"))
 
-		# We should be more selective...
-		self._server.register_instance(WebServices)
-		self._server.logRequests = False
 
 	def run(self):
-		getLogger().info("XML-RPC server started")
+		getLogger().info("Embedded Web server started")
 		try:
 			while not self._stopEvent.isSet(): 
 				self._server.handle_request_with_timeout(0.01)
 		except Exception, e:
-			getLogger().error("Exception in XMLRPC server thread: " + str(e))
-		getLogger().info("XML-RPC server stopped")
+			getLogger().error("Exception in Web server thread: " + str(e))
+		getLogger().info("Web server stopped")
 
 	def stop(self):
 		try:
@@ -492,7 +520,7 @@ def main():
 	# Main start
 	cm.set_transient("ts.pid", os.getpid())
 	try:
-		serverThread = XmlRpcServerThread() # Ws server
+		serverThread = WebServerThread() # All web-based services and apis - Ws, Xc, web interface, etc.
 		FileSystemManager.initialize()
 		EventManager.initialize() # Xc server, Ih server [TSE:CH], Il server [TSE:TL]
 		ProbeManager.initialize() # Ia client

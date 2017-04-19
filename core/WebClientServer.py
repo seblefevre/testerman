@@ -754,7 +754,7 @@ class JobMonitorManager:
 # The HTTP Server
 ############################################################
 
-class RequestHandler(WebServer.WebApplicationDispatcherMixIn, BaseHTTPServer.BaseHTTPRequestHandler):
+class RequestHandler(WebServer.WebApplicationDispatcherRequestHandler):
 	# Temporary stuff: make connection read unbuffered (for websocket support)
 	rbufsize = 0
 	# and write buffered for explicit flush()

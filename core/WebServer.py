@@ -39,6 +39,7 @@ import struct
 import time
 import threading
 import select
+import BaseHTTPServer
 
 DEFAULT_PAGE = "/index.vm"
 
@@ -190,15 +191,12 @@ class WebRequest:
 		
 
 
-class WebApplicationDispatcherMixIn:
+class WebApplicationDispatcherRequestHandler(BaseHTTPServer.BaseHTTPRequestHandler):
 	"""
-	This mixin request handler provides a do_GET implementation only,
-	and is used to:
-	- complete the XMLRPC request handler (that provides a do_POST implementation)
-	  to handle basic component distribution system to a testerman server (on Ws interface)
-	- to implement the Wc interface, providing Testerman clients features via
-	  the web (called the WebClient).
+	This request handler enables to route the request to the correct "WebApplication"
+	that registered to handle URLs starting from a specific context roots.
 	"""
+	protocol_version = "HTTP/1.1"
 
 	# Register applications in this map: context-root: WebApplicationClass
 	# for instance: '/webclient': { 'class': WebClientApplication, 'parameters': { ... } }
@@ -215,39 +213,68 @@ class WebApplicationDispatcherMixIn:
 		"""
 		cls._applications[contextRoot] = dict(appclass = applicationClass, parameters = kwargs)
 
-	def do_GET(self):
+	def _getApplication(self):
 		"""
-		Dispatches the request to a registered application.
+		Returns the application registered to handle this URL path, best matching the context root, as well as the
+		new URL path relative to the registered context for the app, and its associated context root.
 		"""
-		# Locate the application based on the initial request path.
-		# This is a best matching on registered context roots.
 		path = self.path
 		if not path.startswith('/'):
 			path = '/' + path
 		
-		# Matches the context root only on the "directory part" of the path
-		p = os.path.split(path)[0]
+		# Longest matching on context roots
 		contextRoot = ''
 		for cr in self._applications.keys():
-			if p.startswith(cr) and len(cr) > len(contextRoot):
+			if path.startswith(cr) and len(cr) > len(contextRoot):
 				contextRoot = cr
 
 		application = self._applications.get(contextRoot)
 		if application:
-			# check if we have already instanciated the app
-#			app = self._applicationInstances.get(contextRoot)
-#			if not app:
-#				# First instance, put it into the cache
-#				app = application['appclass'](**application['parameters'])
-#				self._applicationInstances[contextRoot] = app
-#		... then use a return app.do_GET(request) instead of a request injection
+			return (application, path[len(contextRoot):], contextRoot)
+		else:
+			# No application matched
+			return (None, None, None)
 
+	def do_GET(self):
+		"""
+		Dispatches the request to a registered application.
+		"""
+		application, path, contextRoot = self._getApplication()
+		if application:
 			app = application['appclass'](**application['parameters'])
-
-			webRequest = WebRequest(self, path = path[len(contextRoot):], contextRoot = contextRoot)
-			app.request = webRequest
-			getLogger().debug("Forwarding request %s to %s" % (webRequest, app))
+			app.request = WebRequest(self, path = path, contextRoot = contextRoot)
+			getLogger().debug("Forwarding GET request %s to %s" % (app.request, app))
 			return app.do_GET()
+		else:
+			self.send_error(404)
+
+	def do_POST(self):
+		"""
+		Dispatches the request to a registered application.
+		"""
+		application, path, contextRoot = self._getApplication()
+		if application:
+			app = application['appclass'](**application['parameters'])
+			app.request = WebRequest(self, path = path, contextRoot = contextRoot)
+			getLogger().debug("Forwarding POST request %s to %s" % (app.request, app))
+			l = int(self.headers['content-length'])
+			data = self.rfile.read(l)
+			return app.do_POST(data)
+		else:
+			self.send_error(404)
+
+	def do_DELETE(self):
+		"""
+		Dispatches the request to a registered application.
+		"""
+		application, path, contextRoot = self._getApplication()
+		if application:
+			app = application['appclass'](**application['parameters'])
+			app.request = WebRequest(self, path = path, contextRoot = contextRoot)
+			getLogger().debug("Forwarding DELETE request %s to %s" % (app.request, app))
+			l = int(self.headers['content-length'])
+			data = self.rfile.read(l)
+			return app.do_DELETE(data)
 		else:
 			self.send_error(404)
 	
@@ -256,7 +283,27 @@ class WebApplicationDispatcherMixIn:
 # Template & static contents serving request handler
 ################################################################################
 
-class WebApplication:
+class WebApplicationBase:
+	"""
+	Base class to implement a (testerman web framework) web application.
+	Actually this is a request handler, not a full app, and reinstanciated 
+	every time a new request for the app is served.
+	It is then injected as self.request.
+	"""
+	def __init__(self):
+		self.request = None
+
+	def do_GET(self):
+		self.request.sendError(501)
+
+	def do_POST(self, data):
+		self.request.sendError(501)
+
+	def do_DELETE(self, data):
+		self.request.sendError(501)
+
+
+class WebApplication(WebApplicationBase):
 	"""
 	Base class to create a "Web Application" that can register into the
 	WebApplicationDispatcherMixIn handler.
@@ -269,7 +316,7 @@ class WebApplication:
 	#	and reimplement the authenticate() method.
 	
 	def __init__(self, documentRoot = '', debug = False, authenticationRealm = None, theme = "default"):
-		self.request = None
+		WebApplicationBase.__init__(self)
 		self._documentRoot = documentRoot
 		self._debug = debug
 		self._authenticationRealm = authenticationRealm
@@ -524,7 +571,6 @@ class WebApplication:
 
 		return ret
 
-
 class WebSocketFrame:
 	"""
 	A WebSocket Frame (hybi10)
@@ -542,7 +588,7 @@ class WebSocketFrame:
 			self.payload = payload
 
 
-class WebSocketApplication:
+class WebSocketApplication(WebApplicationBase):
 	"""
 	Base class to create a WebSocket server that can register into the
 	WebApplicationDispatcherMixIn handler.
@@ -562,8 +608,7 @@ class WebSocketApplication:
 	#	and reimplement the authenticate() method.
 	
 	def __init__(self, debug = False, authenticationRealm = None):
-		# the request is injected here when it is about to be processed by the application
-		self.request = None
+		WebApplicationBase.__init__(self)
 		self._debug = debug
 		self._authenticationRealm = authenticationRealm
 		self.username = None
