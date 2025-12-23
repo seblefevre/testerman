@@ -1,3 +1,4 @@
 *.pyc
 *.xpi
+**/node_modules
 
