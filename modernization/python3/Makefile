@@ -28,6 +28,11 @@ help:
 	@echo "  test-unit      - Run unit tests only (no integration)"
 	@echo "  test-integration - Run integration tests only"
 	@echo ""
+	@echo "Phase 3 (REST API):"
+	@echo "  run-rest-api   - Start FastAPI REST server (dev mode)"
+	@echo "  run-rest-prod  - Start FastAPI REST server (production)"
+	@echo "  test-rest      - Run REST API endpoint tests"
+	@echo ""
 	@echo "Utilities:"
 	@echo "  clean          - Remove cache and build artifacts"
 
@@ -81,6 +86,18 @@ test-unit:
 test-integration:
 	@echo "Running integration tests..."
 	@source $(VENV)/bin/activate; pytest tests/integration/ -v
+
+run-rest-api:
+	@echo "Starting FastAPI REST Server (development mode)..."
+	@source $(VENV)/bin/activate; python -m uvicorn services.rest_api:app --reload --host 0.0.0.0 --port 8080
+
+run-rest-prod:
+	@echo "Starting FastAPI REST Server (production mode)..."
+	@source $(VENV)/bin/activate; python -m uvicorn services.rest_api:app --host 0.0.0.0 --port 8080 --workers 4
+
+test-rest:
+	@echo "Running REST API endpoint tests..."
+	@source $(VENV)/bin/activate; pytest tests/unit/test_rest_api.py -v
 
 clean:
 	@echo "Cleaning up cache and artifacts..."

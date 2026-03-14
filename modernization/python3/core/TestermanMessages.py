@@ -10,9 +10,8 @@ import re
 import base64
 import zlib
 import pickle
+import json
 from typing import Any, Dict, Optional, Union
-
-from . import JSON
 
 # Message separator.
 # On reference perf tests, 8% faster when using \n instead of \r\n.
@@ -163,7 +162,7 @@ class Message:
             Exception: If profile is invalid
         """
         if profile == self.CONTENT_TYPE_JSON:
-            self.body = JSON.dumps(body)
+            self.body = json.dumps(body)
             self.setContentEncoding(self.ENCODING_UTF8)
             self.setContentType(self.CONTENT_TYPE_JSON)
         elif profile == self.CONTENT_TYPE_PYTHON_PICKLE:
@@ -244,8 +243,8 @@ class Message:
         # Then turn the content type into something higher level
         if contentType == self.CONTENT_TYPE_JSON:
             if isinstance(self.body, bytes):
-                return JSON.loads(self.body.decode('utf-8'))
-            return JSON.loads(self.body)
+                return json.loads(self.body.decode('utf-8'))
+            return json.loads(self.body)
         elif contentType == self.CONTENT_TYPE_PYTHON_PICKLE:
             if isinstance(self.body, str):
                 return pickle.loads(self.body.encode('latin-1'))
