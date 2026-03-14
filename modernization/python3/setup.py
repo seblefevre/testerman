@@ -9,13 +9,11 @@ from setuptools import setup, find_packages
 
 setup(
     name="testerman-core",
-    version="1.4.8-py3.0",
+    version="1.4.8.post0",
     description="Testerman core libraries (Python 3 port)",
     packages=find_packages(include=["core", "core.*"]),
     python_requires=">=3.10",
-    install_requires=[
-        "libxml2-python>=2.9.0",
-    ],
+    install_requires=[],
     extras_require={
         "dev": [
             "pytest>=7.0",
