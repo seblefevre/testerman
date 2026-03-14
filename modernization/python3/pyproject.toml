@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+pyproject.toml - Modernization/python3 project configuration
+"""
+
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "testerman-core"
+version = "1.4.8"
+description = "Testerman core libraries (Python 3 port)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "GPL-2.0"}
+authors = [
+    {name = "Sebastien Lefevre", email = "contact@testerman.org"},
+]
+maintainers = [
+    {name = "Testerman Project", email = "dev@testerman.org"},
+]
+keywords = ["testing", "automation", "ttn-3", "protocol"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: GNU General Public License v2 (GPLv2)",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Testing",
+]
+dependencies = [
+    "libxml2-python>=2.9.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
+    "pytest-cov>=4.0",
+    "pytest-asyncio>=0.21",
+    "pytest-mock>=3.10",
+    "black>=23.0",
+    "flake8>=6.0",
+    "mypy>=1.0",
+    "isort>=5.12",
+    "bandit>=1.7",
+    "sphinx>=5.0",
+    "grpcio>=1.50",
+    "grpcio-tools>=1.50",
+    "fastapi>=0.100",
+    "starlette>=0.27",
+]
+
+[project.scripts]
+testerman-server = "TestermanServer:main"
+testerman-tacs = "TestermanAgentControllerServer:main"
+testerman-tci = "TestermanTTCN3:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["core*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = "Test*"
+python_functions = "test_*"
+addopts = "-v --tb=short --cov=core --cov-report=term-missing"
+asyncio_mode = "auto"
+log_cli = true
+log_cli_level = "INFO"
+
+[tool.black]
+line-length = 100
+target-version = ["py310", "py311", "py312"]
+include = '\.pyi?$'
+exclude = '''
+/(
+    \.git
+    | \.hg
+    | \.mypy_cache
+    | \.tox
+    | \.venv
+    | _build
+    | buck-out
+    | build
+    | dist
+    | venv
+)/
+'''
+
+[tool.isort]
+profile = "black"
+line_length = 100
+
+[tool.mypy]
+python_version = "3.10"
+warn_return_any = true
+warn_unused_ignores = true
+ignore_missing_imports = true
+files = ["core"]
+
+[tool.coverage.run]
+source = ["core"]
+branch = true
+
+[tool.coverage.report]
+exclude_lines = [
+    "pragma: no cover",
+    "if __name__ == .__main__.:",
+    "raise NotImplementedError",
+]
