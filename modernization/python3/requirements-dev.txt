@@ -1,0 +1,19 @@
+# Testerman Server - Development Tools (Optional)
+# 
+# Install with: pip install -r requirements-dev.txt
+# (Only after installing requirements.txt)
+
+# Code Quality & Formatting
+black>=23.0.0
+flake8>=6.0.0
+pylint>=3.0.0
+
+# Documentation
+sphinx>=7.0.0
+sphinx-rtd-theme>=2.0.0
+
+# Testing Coverage
+pytest-cov>=4.1.0
+
+# Code Coverage Tools
+coverage>=7.0.0

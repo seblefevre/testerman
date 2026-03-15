@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+"""Entry point for testerman client CLI"""
+
+import sys
+import os
+
+# Add parent directory to path
+base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, base_dir)
+
+from cli.testerman import main
+
+if __name__ == '__main__':
+    sys.exit(main())

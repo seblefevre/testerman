@@ -249,6 +249,69 @@ class ConfigManager:
             return self._transient.get(key, defaultValue)
         finally:
             self._mutex.release()
+    
+    def exists(self, key: str) -> bool:
+        """
+        Check if a configuration key is registered.
+        
+        Args:
+            key: Configuration key.
+            
+        Returns:
+            True if key is registered (persistent or transient), False otherwise.
+        """
+        self._mutex.acquire()
+        try:
+            return key in self._persistent or key in self._transient
+        finally:
+            self._mutex.release()
+    
+    def set(self, key: str, value: Any) -> None:
+        """
+        Set a configuration value (convenience method).
+        
+        For persistent variables, sets the actual value.
+        For unregistered keys, creates as transient.
+        
+        Args:
+            key: Configuration key.
+            value: Value to set.
+        """
+        self._mutex.acquire()
+        try:
+            if key in self._persistent:
+                # Set actual value for persistent variable
+                self._persistent[key]['actual_value'] = value
+            else:
+                # Treat as transient
+                self._transient[key] = value
+        finally:
+            self._mutex.release()
+    
+    @property
+    def _config(self) -> Dict[str, Any]:
+        """
+        Get all configuration (both persistent and transient).
+        
+        Returns:
+            Dictionary of all configuration key/value pairs.
+        """
+        self._mutex.acquire()
+        try:
+            result = {}
+            # Add persistent variables
+            for key, spec in self._persistent.items():
+                if spec['actual_value'] is not None:
+                    result[key] = spec['actual_value']
+                elif spec['user_value'] is not None:
+                    result[key] = spec['user_value']
+                else:
+                    result[key] = spec['default']
+            # Add transient variables
+            result.update(self._transient)
+            return result
+        finally:
+            self._mutex.release()
 
 
 # Singleton accessor

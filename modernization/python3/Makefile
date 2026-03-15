@@ -33,6 +33,21 @@ help:
 	@echo "  run-rest-prod  - Start FastAPI REST server (production)"
 	@echo "  test-rest      - Run REST API endpoint tests"
 	@echo ""
+	@echo "Phase 3B (WebSocket & Events):"
+	@echo "  run-scheduler     - Start job scheduler (background)"
+	@echo "  run-executor      - Start test executor (background)"
+	@echo "  test-websocket    - Run WebSocket integration tests"
+	@echo "  load-test-websocket - Run WebSocket load tests"
+	@echo "  phase3b           - Run all Phase 3B tests"
+	@echo ""
+	@echo "Phase 4 (Core TTCN3 Execution):"
+	@echo "  test-ttcn3        - Run TTCN3 core tests (lexer, parser, types)"
+	@echo "  test-tl           - Run Tl (logging) interface tests"
+	@echo "  test-ti           - Run Ti (test info) interface tests"
+	@echo "  test-phase4       - Run all Phase 4 core tests"
+	@echo "  test-phase4-integration - Run Phase 4 integration tests"
+	@echo "  phase4            - Full Phase 4 test and build suite"
+	@echo ""
 	@echo "Utilities:"
 	@echo "  clean          - Remove cache and build artifacts"
 
@@ -99,8 +114,52 @@ test-rest:
 	@echo "Running REST API endpoint tests..."
 	@source $(VENV)/bin/activate; pytest tests/unit/test_rest_api.py -v
 
+run-scheduler:
+	@echo "Starting Job Scheduler (background)..."
+	@source $(VENV)/bin/activate; python -m services.job_scheduler
+
+run-executor:
+	@echo "Starting Test Executor (background)..."
+	@source $(VENV)/bin/activate; python -m services.test_executor
+
+test-websocket:
+	@echo "Running WebSocket integration tests..."
+	@source $(VENV)/bin/activate; pytest tests/integration/test_websocket_integration.py -v -s
+
+load-test-websocket:
+	@echo "Running WebSocket load tests..."
+	@source $(VENV)/bin/activate; pytest tests/load/test_websocket_load.py -v -s
+
+phase3b:
+	@echo "Running Phase 3B test suite..."
+	@source $(VENV)/bin/activate; pytest tests/ -k "websocket or scheduler or log_streamer or rate_limit" -v
+
+test-ttcn3:
+	@echo "Running TTCN3 core tests..."
+	@source $(VENV)/bin/activate; pytest tests/unit/test_phase4_core.py::TestTTCN3Lexer -v
+	@source $(VENV)/bin/activate; pytest tests/unit/test_phase4_core.py::TestTypeSystem -v
+	@source $(VENV)/bin/activate; pytest tests/unit/test_phase4_core.py::TestTTCN3Parser -v
+
+test-tl:
+	@echo "Running Tl (logging) interface tests..."
+	@source $(VENV)/bin/activate; pytest tests/unit/test_phase4_core.py::TestTlLogger -v
+
+test-ti:
+	@echo "Running Ti (test info) interface tests..."
+	@source $(VENV)/bin/activate; pytest tests/unit/test_phase4_core.py::TestTiInterface -v
+
+test-phase4:
+	@echo "Running all Phase 4 unit tests..."
+	@source $(VENV)/bin/activate; pytest tests/unit/test_phase4_core.py -v
+
+test-phase4-integration:
+	@echo "Running Phase 4 integration tests..."
+	@source $(VENV)/bin/activate; pytest tests/unit/test_phase4_core.py::TestPhase4Integration -v
+
+phase4: test-phase4 test-phase4-integration
+	@echo "Phase 4 test suite complete!"
+
 clean:
-	@echo "Cleaning up cache and artifacts..."
 	@rm -rf .pytest_cache .coverage htmlcov .mypy_cache
 	@rm -rf build dist *.egg-info
 	@find core/ -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true

@@ -222,19 +222,21 @@ class EventManager:
     def get_history(
         self,
         limit: int = 100,
+        offset: int = 0,
         event_type: Optional[EventType] = None,
         job_id: Optional[int] = None,
-    ) -> List[Event]:
+    ) -> tuple[List[Event], int]:
         """
-        Get historical events with optional filtering.
+        Get historical events with optional filtering and pagination.
         
         Args:
             limit: Maximum number of events to return
+            offset: Pagination offset
             event_type: Filter by event type
             job_id: Filter by job ID
         
         Returns:
-            List of historical events (most recent first)
+            Tuple of (list of events, total count)
         """
         events = list(reversed(self.event_history))
         
@@ -243,7 +245,8 @@ class EventManager:
         if job_id:
             events = [e for e in events if e.job_id == job_id]
         
-        return events[:limit]
+        total = len(events)
+        return events[offset:offset+limit], total
     
     @classmethod
     def instance(cls) -> 'EventManager':
@@ -293,9 +296,10 @@ async def handle_websocket_connection(
     manager = EventManager.instance()
     await manager.register_client(client_id, websocket, subscription)
     
-    # Send recent history
+    # Send recent history with pagination
     if history > 0:
-        for event in manager.get_history(limit=history):
+        history_events, _ = manager.get_history(limit=history)
+        for event in history_events:
             if subscription.matches(event):
                 try:
                     await websocket.send_text(event.to_json())

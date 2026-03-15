@@ -1,0 +1,28 @@
+# Testerman Server - Python 3 Requirements (Minimal - No Conflicts)
+# 
+# Install with: pip install -r requirements.txt
+# Or in venv: python3 -m venv venv && source venv/bin/activate && pip install -r requirements.txt
+
+# Core Server - Essential Dependencies Only
+fastapi>=0.100.0
+uvicorn[standard]>=0.24.0
+pydantic>=2.0.0
+
+# HTTP & Web
+httpx>=0.24.0
+websockets>=11.0
+
+# Utilities  
+python-dotenv>=1.0.0
+click>=8.0.0
+
+# Testing (optional)
+pytest>=7.4.0
+pytest-asyncio>=0.21.0
+
+# Optional Development Tools (install separately if needed)
+# black>=23.0.0          # Code formatting
+# flake8>=6.0.0         # Style checking
+# pylint>=3.0.0         # Linting
+# sphinx>=7.0.0         # Documentation
+# sphinx-rtd-theme>=2.0 # Doc theme

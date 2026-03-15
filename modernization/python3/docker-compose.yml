@@ -1,0 +1,107 @@
+version: '3.8'
+
+services:
+  testerman-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    
+    container_name: testerman-server
+    
+    ports:
+      - "${TESTERMAN_PORT:-8080}:8080"
+    
+    environment:
+      PYTHONUNBUFFERED: 1
+      TESTERMAN_HOST: 0.0.0.0
+      TESTERMAN_PORT: 8080
+      TESTERMAN_JOB_DIR: /var/testerman/jobs
+    
+    volumes:
+      # Job working directory (persistent storage)
+      - testerman-jobs:/var/testerman/jobs
+      
+      # Optional: Mount source code for development
+      # - .:/testerman
+    
+    # Resource limits
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 1G
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+    
+    # Restart policy
+    restart: unless-stopped
+    
+    # Logging
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    
+    # Health check
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/api/v1/status"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+
+  testerman-dev:
+    # Development variant with debug tools
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: development
+    
+    container_name: testerman-dev
+    
+    ports:
+      - "8081:8080"
+    
+    environment:
+      PYTHONUNBUFFERED: 1
+      TESTERMAN_HOST: 0.0.0.0
+      TESTERMAN_PORT: 8080
+      TESTERMAN_JOB_DIR: /var/testerman/jobs
+    
+    volumes:
+      - .:/testerman
+      - testerman-jobs-dev:/var/testerman/jobs
+    
+    # Run in development mode (verbose)
+    command: ["--host", "0.0.0.0", "--port", "8080", "--verbose"]
+    
+    restart: unless-stopped
+    
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 1G
+        reservations:
+          cpus: '1.0'
+          memory: 512M
+
+
+volumes:
+  testerman-jobs:
+    driver: local
+  
+  testerman-jobs-dev:
+    driver: local
+
+
+# Usage:
+#   Production:     docker-compose up testerman-server
+#   Development:    docker-compose up testerman-dev
+#   Build only:     docker-compose build
+#   Clean up:       docker-compose down -v
+#   View logs:      docker-compose logs -f testerman-server

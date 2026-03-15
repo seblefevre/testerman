@@ -12,7 +12,7 @@ This implementation provides:
 - OpenAPI/Swagger documentation
 """
 
-from fastapi import FastAPI, HTTPException, Depends, Query, File, UploadFile, Header
+from fastapi import FastAPI, HTTPException, Depends, Query, File, UploadFile, Header, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.openapi.utils import get_openapi
@@ -26,6 +26,12 @@ from datetime import datetime
 from enum import Enum
 
 from core import Versions, Tools, ConfigManager, CounterManager
+from services.websocket_events import (
+    EventManager,
+    EventType,
+    handle_websocket_connection,
+)
+from services.middleware import RateLimitMiddleware
 
 
 # ============================================================================
@@ -49,6 +55,13 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+)
+
+# Add rate limiting middleware (Phase 3b)
+app.add_middleware(
+    RateLimitMiddleware,
+    requests_per_second=100,
+    burst_capacity=200,
 )
 
 
@@ -211,7 +224,7 @@ async def get_status() -> ApiResponse:
     - Active jobs
     - System information
     """
-    cm = ConfigManager.ConfigManager.instance()
+    cm = ConfigManager.instance()
     return create_response(
         status=200,
         data={
@@ -232,22 +245,112 @@ async def get_status() -> ApiResponse:
 # ============================================================================
 
 @app.get("/api/v1/config", tags=["Configuration"], response_model=ApiResponse)
-async def get_config() -> ApiResponse:
+async def get_all_config() -> ApiResponse:
     """
-    Get server configuration information.
+    Get all server configuration.
     
     Returns all current configuration settings.
     """
-    cm = ConfigManager.ConfigManager.instance()
-    config = {
-        "version": Versions.getServerVersion(),
-        "timestamp": datetime.now().isoformat(),
-    }
-    return create_response(
-        status=200,
-        data=config,
-        message="Configuration retrieved"
-    )
+    try:
+        cm = ConfigManager.instance()
+        # Get all registered configuration keys and values
+        config_data = {}
+        for key in cm._config.keys():
+            config_data[key] = cm.get(key)
+        
+        return create_response(
+            status=200,
+            data=config_data,
+            message="Configuration retrieved"
+        )
+    except Exception as e:
+        logger.error(f"Error retrieving configuration: {e}")
+        return create_response(
+            status=500,
+            error=str(e),
+            message="Failed to retrieve configuration"
+        )
+
+
+@app.get("/api/v1/config/{key}", tags=["Configuration"], response_model=ApiResponse)
+async def get_config_key(key: str) -> ApiResponse:
+    """
+    Get a specific configuration value.
+    
+    Args:
+        key: Configuration key (e.g., 'testerman.server.port')
+    
+    Returns:
+        The configuration value
+    """
+    try:
+        cm = ConfigManager.instance()
+        
+        # Check if key exists first
+        if not cm.exists(key):
+            raise HTTPException(
+                status_code=404,
+                detail=f"Configuration key '{key}' not found"
+            )
+        
+        value = cm.get(key)
+        return create_response(
+            status=200,
+            data=value,
+            message=f"Configuration value for '{key}'"
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error retrieving configuration key '{key}': {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+        return create_response(
+            status=500,
+            error=str(e),
+            message="Failed to retrieve configuration"
+        )
+
+
+class ConfigSetRequest(BaseModel):
+    """Request body for setting configuration"""
+    value: Any = Field(..., description="The configuration value to set")
+
+
+@app.put("/api/v1/config/{key}", tags=["Configuration"], response_model=ApiResponse)
+async def set_config_key(key: str, request: ConfigSetRequest) -> ApiResponse:
+    """
+    Set a configuration value.
+    
+    Args:
+        key: Configuration key (e.g., 'testerman.server.port')
+        request: Request body containing the value to set
+    
+    Returns:
+        Updated configuration value
+    """
+    try:
+        cm = ConfigManager.instance()
+        
+        # Check if key exists
+        if not cm.exists(key):
+            raise HTTPException(
+                status_code=404,
+                detail=f"Configuration key '{key}' does not exist"
+            )
+        
+        # Set the value
+        cm.set(key, request.value)
+        
+        return create_response(
+            status=200,
+            data=request.value,
+            message=f"Configuration '{key}' updated successfully"
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error setting configuration key '{key}': {e}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.get("/api/v1/backend-info", tags=["Configuration"], response_model=ApiResponse)
@@ -807,6 +910,131 @@ async def restart_agent(agent_name: str) -> ApiResponse:
         )
     except Exception as e:
         logger.exception(f"Error restarting agent: {e}")
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
+# ============================================================================
+# WebSocket & Events (Phase 3b)
+# ============================================================================
+
+@app.websocket("/ws")
+async def websocket_endpoint(
+    websocket: WebSocket,
+    client_id: str = Query(..., description="Unique client identifier"),
+    job_ids: Optional[str] = Query(None, description="Comma-separated job IDs to subscribe to"),
+    agent_names: Optional[str] = Query(None, description="Comma-separated agent names to subscribe to"),
+    event_types: Optional[str] = Query(None, description="Comma-separated event types to subscribe to"),
+    history: int = Query(10, ge=0, le=1000, description="Number of historical events to receive"),
+):
+    """
+    WebSocket endpoint for real-time event streaming.
+    
+    Connection Parameters:
+    - `client_id` (required): Unique identifier for this client
+    - `job_ids` (optional): Filter by job IDs (comma-separated)
+    - `agent_names` (optional): Filter by agent names (comma-separated)
+    - `event_types` (optional): Filter by event types (comma-separated)
+    - `history` (optional): Number of historical events to replay (0-1000, default 10)
+    
+    Example:
+    ```
+    ws://localhost:8080/ws?client_id=cli1&job_ids=123,124&event_types=job.completed,log.message
+    ```
+    
+    Event Messages (JSON):
+    ```json
+    {
+        "type": "job.completed",
+        "timestamp": 1705324200.5,
+        "job_id": 123,
+        "agent_name": null,
+        "data": {
+            "job_id": "job-abc123",
+            "username": "admin",
+            "test_count": 5,
+            "passed_count": 5
+        }
+    }
+    ```
+    """
+    await handle_websocket_connection(
+        websocket=websocket,
+        client_id=client_id,
+        job_ids=job_ids,
+        agent_names=agent_names,
+        event_types=event_types,
+        history=history,
+    )
+
+
+@app.get("/api/v1/events", response_model=ApiResponse)
+async def get_events(
+    offset: int = Query(0, ge=0, description="Pagination offset"),
+    limit: int = Query(100, ge=1, le=1000, description="Maximum events to return"),
+    job_id: Optional[int] = Query(None, description="Filter by job ID"),
+    event_type: Optional[str] = Query(None, description="Filter by event type"),
+    agent_name: Optional[str] = Query(None, description="Filter by agent name"),
+):
+    """
+    Get historical events with pagination and filtering.
+    
+    Query Parameters:
+    - `offset`: Pagination offset (default 0)
+    - `limit`: Maximum events to return (1-1000, default 100)
+    - `job_id`: Filter by job ID (optional)
+    - `event_type`: Filter by event type (optional)
+    - `agent_name`: Filter by agent name (optional)
+    
+    Returns:
+    ```json
+    {
+        "status": 200,
+        "data": {
+            "events": [...],
+            "offset": 0,
+            "limit": 100,
+            "total": 500,
+            "has_more": true
+        }
+    }
+    ```
+    """
+    try:
+        manager = EventManager.instance()
+        
+        # Convert event_type string to EventType if provided
+        event_type_enum = None
+        if event_type:
+            try:
+                event_type_enum = EventType(event_type)
+            except ValueError:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Invalid event type: {event_type}"
+                )
+        
+        # Get events with pagination
+        events, total = manager.get_history(
+            limit=limit,
+            offset=offset,
+            event_type=event_type_enum,
+            job_id=job_id,
+        )
+        
+        return create_response(
+            status=200,
+            data={
+                "events": [e.to_dict() for e in events],
+                "offset": offset,
+                "limit": limit,
+                "total": total,
+                "has_more": offset + limit < total,
+            },
+            message="Events retrieved successfully"
+        )
+    
+    except Exception as e:
+        logger.exception(f"Error retrieving events: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
