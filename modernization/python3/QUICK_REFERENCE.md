@@ -25,8 +25,8 @@ testerman --help
 testerman job --help
 
 # Submit a test
-testerman job submit tests/smoke_test.py
-testerman job submit tests/smoke_test.py --name "My Test Run"
+testerman ats run tests/smoke_test.py
+testerman ats run tests/smoke_test.py --name "My Test Run"
 
 # List jobs
 testerman job list
@@ -183,7 +183,7 @@ document_root = /var/lib/testerman/documents
 ### Submit a test with parameters
 
 ```bash
-testerman job submit tests/test.py \
+testerman ats run tests/test.py \
   --name "Production Test" \
   --param env=prod \
   --param user=admin
@@ -193,7 +193,7 @@ testerman job submit tests/test.py \
 
 ```bash
 # In terminal 1: submit
-testerman job submit tests/test.py
+testerman ats run tests/test.py
 
 # In terminal 2: watch logs
 testerman job watch job_001
@@ -279,7 +279,7 @@ testermanctl --help
 
 # Command-specific help
 testerman job --help
-testerman job submit --help
+testerman ats run --help
 testermanctl server --help
 
 # Full documentation
@@ -303,14 +303,14 @@ export TESTERMAN_SERVER=http://other:8080
 
 ```bash
 # Run test daily at midnight
-0 0 * * * /usr/local/bin/testerman job submit /tests/daily.py --name "Daily Tests"
+0 0 * * * /usr/local/bin/testerman ats run /tests/daily.py --name "Daily Tests"
 ```
 
 ### With Jenkins
 
 ```bash
 # In Jenkins job
-/usr/local/bin/testerman job submit $WORKSPACE/tests.py \
+/usr/local/bin/testerman ats run $WORKSPACE/tests.py \
   --name "Build $BUILD_NUMBER" \
   --param branch=$GIT_BRANCH
 ```
@@ -320,7 +320,7 @@ export TESTERMAN_SERVER=http://other:8080
 ```yaml
 test:
   script:
-    - testerman job submit ./tests/regression.py --name "Pipeline $CI_PIPELINE_ID"
+    - testerman ats run ./tests/regression.py --name "Pipeline $CI_PIPELINE_ID"
     - sleep 5
     - testerman job list --status running
 ```

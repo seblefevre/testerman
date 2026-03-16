@@ -84,7 +84,7 @@
 
 **Available Commands**:
 ```
-testerman job submit <file>            # Submit test
+testerman ats run <file>               # Submit test
 testerman job list [--status]          # List jobs
 testerman job status <job_id>          # Get details
 testerman job logs <job_id>            # View logs

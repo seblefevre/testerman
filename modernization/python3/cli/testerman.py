@@ -6,19 +6,23 @@ Remote command-line client for interacting with Testerman server.
 Users use this to submit tests, query results, and monitor execution.
 
 Usage:
-    testerman job submit <ats-file>
-    testerman job list
-    testerman job status <job-id>
-    testerman job watch <job-id>
-    testerman server status
-    testerman --version
-    testerman --help
+    testerman ats run <ats-file>              # Run an ATS file
+    testerman ats validate <ats-file>         # Validate an ATS file
+    testerman ats detect <ats-file>           # Detect ATS version
+    testerman job list                        # List jobs
+    testerman job status <job-id>             # Get job status
+    testerman job watch <job-id>              # Watch job execution
+    testerman job cancel <job-id>             # Cancel a job
+    testerman server status                   # Get server status
+    testerman config show                     # Show configuration
+    testerman --version                       # Show version
+    testerman --help                          # Show help
 
 Configuration:
     ~/.testerman/config - Client configuration
     ~/.testerman/credentials - API tokens
 
-Module: modernization/python3/cli/testerman_client.py
+Module: modernization/python3/cli/testerman.py
 """
 
 import sys
@@ -434,8 +438,8 @@ class Commands:
         self.client = client
         self.config = config
     
-    def cmd_job_submit(self, args):
-        """Submit a job"""
+    def cmd_ats_run(self, args):
+        """Run an ATS file (submit as job)"""
         ats_file = Path(args.file)
         
         if not ats_file.exists():
@@ -814,13 +818,6 @@ Examples:
     job_parser = subparsers.add_parser('job', help='Job operations')
     job_subparsers = job_parser.add_subparsers(dest='job_command')
     
-    # job submit
-    submit_parser = job_subparsers.add_parser('submit', help='Submit a test job')
-    submit_parser.add_argument('file', help='ATS file to submit')
-    submit_parser.add_argument('--name', help='Job name')
-    submit_parser.add_argument('--param', action='append', default=[], help='Parameters (KEY=VALUE)')
-    submit_parser.add_argument('--groups', help='Selected groups (comma-separated)')
-    
     # job list
     list_parser = job_subparsers.add_parser('list', help='List jobs')
     list_parser.add_argument('--status', choices=['waiting', 'running', 'completed', 'error'], help='Filter by status')
@@ -845,6 +842,13 @@ Examples:
     # ATS commands
     ats_parser = subparsers.add_parser('ats', help='ATS file operations')
     ats_subparsers = ats_parser.add_subparsers(dest='ats_command')
+    
+    # ats run
+    run_parser = ats_subparsers.add_parser('run', help='Run an ATS file (submit as job)')
+    run_parser.add_argument('file', help='ATS file to run')
+    run_parser.add_argument('--name', help='Job name')
+    run_parser.add_argument('--param', action='append', default=[], help='Parameters (KEY=VALUE)')
+    run_parser.add_argument('--groups', help='Selected groups (comma-separated)')
     
     # ats validate
     validate_parser = ats_subparsers.add_parser('validate', help='Validate ATS file')
@@ -900,9 +904,7 @@ Examples:
     # Dispatch command
     try:
         if args.command == 'job':
-            if args.job_command == 'submit':
-                return commands.cmd_job_submit(args)
-            elif args.job_command == 'list':
+            if args.job_command == 'list':
                 return commands.cmd_job_list(args)
             elif args.job_command == 'status':
                 return commands.cmd_job_status(args)
@@ -917,7 +919,9 @@ Examples:
                 return 0
         
         elif args.command == 'ats':
-            if args.ats_command == 'validate':
+            if args.ats_command == 'run':
+                return commands.cmd_ats_run(args)
+            elif args.ats_command == 'validate':
                 return commands.cmd_ats_validate(args)
             elif args.ats_command == 'detect':
                 return commands.cmd_ats_detect(args)

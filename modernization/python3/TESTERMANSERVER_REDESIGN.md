@@ -217,7 +217,7 @@ python3 core/TestermanServer.py --host 0.0.0.0 --port 9000
 ### Submit Job
 ```bash
 # Via CLI
-python3 bin/testerman job submit /path/to/test.ats --name "My Test"
+python3 bin/testerman ats run /path/to/test.ats --name "My Test"
 
 # Via REST API
 curl -X POST http://127.0.0.1:8080/api/v1/jobs \

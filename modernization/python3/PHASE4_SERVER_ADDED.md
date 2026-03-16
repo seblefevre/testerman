@@ -55,7 +55,7 @@ cd /home/seb/Documents/dev/testerman/master/modernization/python3
 python3 bin/testerman server status
 
 # Submit a test
-python3 bin/testerman job submit /tmp/testerman_tests/sample_test.py --name "Test 1"
+python3 bin/testerman ats run /tmp/testerman_tests/sample_test.py --name "Test 1"
 
 # List jobs
 python3 bin/testerman job list
@@ -186,7 +186,7 @@ Endpoints available:
 ---
 
 # Terminal 2: Client
-$ python3 bin/testerman job submit /tmp/testerman_tests/sample_test.py --name "Phase4 Test"
+$ python3 bin/testerman ats run /tmp/testerman_tests/sample_test.py --name "Phase4 Test"
 Job submitted successfully
   Job ID: job_001
   Status: waiting
@@ -244,7 +244,7 @@ To test with your actual core feature ATS file:
 find /home/seb/Documents/dev/testerman/master -name "*.py" -path "*/samples/*"
 
 # Submit it
-python3 bin/testerman job submit /path/to/your/core_feature_test.py --name "Core Feature"
+python3 bin/testerman ats run /path/to/your/core_feature_test.py --name "Core Feature"
 
 # Monitor
 python3 bin/testerman job list

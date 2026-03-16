@@ -147,7 +147,7 @@ Default settings:
 
 ### Submit a Test Job
 ```bash
-python3 bin/testerman job submit /path/to/test.ats --name "My Test"
+python3 bin/testerman ats run /path/to/test.ats --name "My Test"
 ```
 
 ### Monitor Job

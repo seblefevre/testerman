@@ -80,7 +80,7 @@ modernization/python3/bin/testerman_cli/
 
 #### Job Management
 ```bash
-testerman job submit <ats-file>
+testerman ats run <ats-file>
     --name "Test name"
     --param KEY=VALUE
     --selected-groups GROUP1,GROUP2
@@ -192,7 +192,7 @@ class ConfigManager:
 
 ```bash
 # Submit a test
-$ testerman job submit tests/my_test.py --name "Smoke Test"
+$ testerman ats run tests/my_test.py --name "Smoke Test"
 Job ID: job_001
 Status: waiting
 

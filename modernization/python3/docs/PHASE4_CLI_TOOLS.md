@@ -50,8 +50,8 @@ verbosity = 1
 
 Submit a test:
 ```bash
-testerman job submit tests/my_test.py --name "Smoke Tests"
-testerman job submit tests/my_test.py --param user=admin --param env=prod
+testerman ats run tests/my_test.py --name "Smoke Tests"
+testerman ats run tests/my_test.py --param user=admin --param env=prod
 ```
 
 List jobs:
@@ -174,7 +174,7 @@ Exit codes:
 
 Error messages are printed to stderr with context:
 ```bash
-$ testerman job submit missing.py
+$ testerman ats run missing.py
 Error: File not found: missing.py
 ```
 
@@ -451,7 +451,7 @@ modernization/python3/
 **Client → Server (testerman → REST API)**:
 
 ```
-User runs: testerman job submit test.py
+User runs: testerman ats run test.py
            ↓
 ConfigManager loads ~/.testerman/config
            ↓

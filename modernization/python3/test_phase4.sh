@@ -91,7 +91,7 @@ function submit_test() {
     cd "$BASE_DIR"
     
     # Submit and capture job ID
-    OUTPUT=$(python3 bin/testerman job submit /tmp/testerman_tests/sample_test.py --name "Phase 4 Test")
+    OUTPUT=$(python3 bin/testerman ats run /tmp/testerman_tests/sample_test.py --name "Phase 4 Test")
     echo "$OUTPUT"
     
     # Extract job ID (format: "Job ID: job_001")

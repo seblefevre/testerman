@@ -23,7 +23,7 @@ Progress: 100% of Phase 4.1 deliverables complete
 
 **Working Commands**:
 ```
-testerman job submit <file>          - Submit test
+testerman ats run <file>             - Submit test
 testerman job list [--status]        - List jobs
 testerman job status <job_id>        - Get job details
 testerman job logs <job_id>          - View job logs

@@ -217,7 +217,7 @@ python3 core/TestermanServer.py
 ### Test Client (Terminal 2)
 ```bash
 python3 bin/testerman job list
-python3 bin/testerman job submit /tmp/testerman_tests/sample_test.py
+python3 bin/testerman ats run /tmp/testerman_tests/sample_test.py
 python3 bin/testerman job status job_001
 python3 bin/testerman job logs job_001
 ```
@@ -265,7 +265,7 @@ python3 bin/testerman job logs job_001
 ## What You Can Do Now
 
 1. **Start the server**: `python3 core/TestermanServer.py`
-2. **Submit test jobs**: `python3 bin/testerman job submit <file>`
+2. **Submit test jobs**: `python3 bin/testerman ats run <file>`
 3. **Monitor execution**: `python3 bin/testerman job watch <job_id>`
 4. **View logs**: `python3 bin/testerman job logs <job_id>`
 5. **Manage server**: `python3 bin/testermanctl server status`

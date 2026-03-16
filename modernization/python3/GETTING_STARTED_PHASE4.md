@@ -64,7 +64,7 @@ cd /home/seb/Documents/dev/testerman/master/modernization/python3
 python3 bin/testerman server status
 
 # Submit a test
-python3 bin/testerman job submit /tmp/testerman_tests/sample_test.py --name "Sample Test"
+python3 bin/testerman ats run /tmp/testerman_tests/sample_test.py --name "Sample Test"
 
 # List jobs
 python3 bin/testerman job list
@@ -135,7 +135,7 @@ Duration: 2.5s
 ### Job Management
 ```bash
 # Submit with parameters
-python3 bin/testerman job submit test.py --param env=prod --param user=admin
+python3 bin/testerman ats run test.py --param env=prod --param user=admin
 
 # Filter by status
 python3 bin/testerman job list --status completed
