@@ -1,6 +1,9 @@
-# Multi-stage build for Testerman Server
-# Stage 1: Base image with Python and dependencies
-FROM python:3.11-slim as base
+# Testerman Server - Docker-first deployment
+# Runs TestermanServer.py directly with foreground logging
+FROM python:3.11-slim
+
+LABEL maintainer="Testerman Contributors"
+LABEL description="Testerman Test Automation Server - Python 3"
 
 # Set working directory
 WORKDIR /testerman
@@ -12,64 +15,53 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy requirements files
-COPY requirements.txt requirements-dev.txt* ./
-
-# Install Python dependencies
+# Copy requirements and install dependencies
+COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
-
-
-# Stage 2: Runtime image with code
-FROM base as runtime
 
 # Copy application code
 COPY . .
 
-# Create non-root user for security
+# Install testerman-core in development mode
+RUN pip install --no-cache-dir -e .
+
+# Create non-root user
 RUN useradd -m -u 1000 testerman && \
     chown -R testerman:testerman /testerman
 
-# Create job working directory
-RUN mkdir -p /var/testerman/jobs && \
-    chown -R testerman:testerman /var/testerman
+# Create persistent storage directories
+RUN mkdir -p /data /var/run/testerman && \
+    chown -R testerman:testerman /data /var/run/testerman
 
 # Switch to non-root user
 USER testerman
 
-# Expose port
+# Expose REST API port
 EXPOSE 8080
 
-# Health check
+# Health check - verify REST API is responsive
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
     CMD curl -f http://localhost:8080/api/v1/status || exit 1
 
-# Default environment variables
+# Environment variables
 ENV PYTHONUNBUFFERED=1 \
-    TESTERMAN_HOST=0.0.0.0 \
-    TESTERMAN_PORT=8080 \
-    TESTERMAN_JOB_DIR=/var/testerman/jobs \
     PYTHONDONTWRITEBYTECODE=1
 
-# Run the server
+# Volume mounts for persistent storage
+# /data        - document root (stores TE scripts, execution logs, server-side ATS)
+# /var/run/testerman - var root (stores job queue, persistent state)
+VOLUME ["/data", "/var/run/testerman"]
+
+# Run TestermanServer.py directly in foreground with configuration
+# Configuration via:
+# --host: Server host (default 127.0.0.1)
+# --port: Server port (default 8080)
+# -v/--verbose: Enable debug logging
+#
+# Persistent volumes:
+# /data        - Maps to testerman.document_root (stores test jobs, execution logs, server-side ATS)
+# /var/run/testerman - Maps to testerman.var_root (stores job queue persistence)
+#
+# Override at runtime with docker run -e or --env options
 ENTRYPOINT ["python3", "core/TestermanServer.py"]
 CMD ["--host", "0.0.0.0", "--port", "8080"]
-
-
-# Stage 3: Development image (optional)
-FROM runtime as development
-
-USER root
-
-# Install development dependencies
-RUN pip install --no-cache-dir -r requirements-dev.txt
-
-# Development tools
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    vim \
-    less \
-    && rm -rf /var/lib/apt/lists/*
-
-USER testerman
-
-# Development entrypoint with verbose logging
-CMD ["--host", "0.0.0.0", "--port", "8080", "--verbose"]

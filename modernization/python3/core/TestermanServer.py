@@ -104,12 +104,21 @@ def setup_config() -> ConfigManager:
     cm.register('testerman.server.port', 8080, dynamic=False)
     cm.register('testerman.server.threads', 10, dynamic=False)
     
-    # Paths
+    # Paths - allow environment variable overrides for Docker
     home = str(Path.home())
     config_file = os.path.join(home, '.testerman', 'config')
     
+    # Document root: used for test jobs, execution logs, server-side ATS
+    # Docker: override with -e TESTERMAN_DOCUMENT_ROOT=/data
+    document_root = os.getenv('TESTERMAN_DOCUMENT_ROOT', '/data')
+    
+    # Var root: used for persisting job queue and state across restarts
+    # Docker: override with -e TESTERMAN_VAR_ROOT=/var/run/testerman
+    var_root = os.getenv('TESTERMAN_VAR_ROOT', '/var/run/testerman')
+    
     cm.register('testerman.config_file', config_file)
-    cm.register('testerman.document_root', '/tmp/testerman_jobs/')
+    cm.register('testerman.document_root', document_root)
+    cm.register('testerman.var_root', var_root)
     cm.register('testerman.home', home)
     
     # Job configuration
