@@ -5,7 +5,6 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      target: runtime
     
     container_name: testerman-server
     
@@ -14,16 +13,16 @@ services:
     
     environment:
       PYTHONUNBUFFERED: 1
-      TESTERMAN_HOST: 0.0.0.0
-      TESTERMAN_PORT: 8080
-      TESTERMAN_JOB_DIR: /var/testerman/jobs
+      # Document root: stores test jobs, execution logs, server-side ATS
+      TESTERMAN_DOCUMENT_ROOT: /data
+      # Var root: stores job queue persistence for restarts
+      TESTERMAN_VAR_ROOT: /var/run/testerman
     
     volumes:
-      # Job working directory (persistent storage)
-      - testerman-jobs:/var/testerman/jobs
-      
-      # Optional: Mount source code for development
-      # - .:/testerman
+      # Document root - test jobs, execution logs, server-side ATS
+      - testerman-data:/data
+      # Var root - job queue persistence across restarts
+      - testerman-var:/var/run/testerman
     
     # Resource limits
     deploy:
@@ -55,28 +54,30 @@ services:
 
 
   testerman-dev:
-    # Development variant with debug tools
+    # Development variant with debug logging and source code mounting
     build:
       context: .
       dockerfile: Dockerfile
-      target: development
     
     container_name: testerman-dev
     
     ports:
-      - "8081:8080"
+      - "${TESTERMAN_DEV_PORT:-8081}:8080"
     
     environment:
       PYTHONUNBUFFERED: 1
-      TESTERMAN_HOST: 0.0.0.0
-      TESTERMAN_PORT: 8080
-      TESTERMAN_JOB_DIR: /var/testerman/jobs
+      # Use separate volumes for dev environment
+      TESTERMAN_DOCUMENT_ROOT: /data
+      TESTERMAN_VAR_ROOT: /var/run/testerman
     
     volumes:
+      # Source code for development (hot reload)
       - .:/testerman
-      - testerman-jobs-dev:/var/testerman/jobs
+      # Data and var volumes (separate from production)
+      - testerman-data-dev:/data
+      - testerman-var-dev:/var/run/testerman
     
-    # Run in development mode (verbose)
+    # Run in verbose debug mode
     command: ["--host", "0.0.0.0", "--port", "8080", "--verbose"]
     
     restart: unless-stopped
@@ -89,14 +90,50 @@ services:
         reservations:
           cpus: '1.0'
           memory: 512M
+    
+    # Logging
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    
+    # Health check
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/api/v1/status"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
 
 
 volumes:
-  testerman-jobs:
+  # Production volumes
+  testerman-data:
     driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
   
-  testerman-jobs-dev:
+  testerman-var:
     driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+  
+  # Development volumes (separate for isolation)
+  testerman-data-dev:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+  
+  testerman-var-dev:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+
 
 
 # Usage:
