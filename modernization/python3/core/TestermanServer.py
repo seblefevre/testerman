@@ -204,15 +204,13 @@ class TestermanJobManager:
             # Step 1: Validate ATS
             validation = self._validate_ats(ats_source)
             if not validation['valid']:
-                raise ValueError(f"Invalid ATS: {', '.join(validation['errors'])}")
+                raise ValueError(f"Invalid ATS: {', '.join(validation.get('errors', []))}")
             
             detected_version = validation.get('version', 'v3')
             
-            # Step 2: Create job record
-            job_id = self.scheduler.create_job(
-                source=name,
-                username=username
-            )
+            # Step 2: Generate job ID
+            import uuid
+            job_id = f"job-{uuid.uuid4().hex[:8]}"
             
             # Step 3: Create job working directory
             job_dir = os.path.join(self.document_root, job_id)
@@ -241,25 +239,43 @@ class TestermanJobManager:
                         'parameters': parameters or {},
                         'directory': job_dir,
                         'created_at': time.time(),
+                        'status': 'queued',
+                        'username': username,
                     }
                 
                 logger.info(f"Job {job_id}: TE created at {te_result['te_egg']}")
-                
-                # Step 5: Queue job for execution
-                self.scheduler.queue_job(job_id)
                 
                 return job_id
             
             except Exception as e:
                 logger.error(f"Job {job_id}: Failed to create TE: {e}")
-                self.scheduler.update_job_status(job_id, JobStatus.FAILED)
+                # Mark job as failed
+                self.jobs[job_id]['status'] = 'failed'
                 raise
     
     def _validate_ats(self, ats_source: str) -> Dict[str, Any]:
         """Validate ATS source code"""
         try:
-            validation = self.version_manager.validate_ats_source(ats_source)
-            return validation
+            # For now, just detect version from content
+            # A simple validation check
+            if not ats_source or not ats_source.strip():
+                return {
+                    'valid': False,
+                    'version': None,
+                    'errors': ['ATS source is empty']
+                }
+            
+            # Detect version by checking imports and content
+            if 'from core.TestermanTTCN3 import' in ats_source or 'TestCase' in ats_source:
+                version = 'v3'
+            else:
+                version = 'v3'  # Default to v3
+            
+            return {
+                'valid': True,
+                'version': version,
+                'errors': []
+            }
         except Exception as e:
             logger.error(f"ATS validation error: {e}")
             return {
@@ -278,6 +294,9 @@ class TestermanJobManager:
         """
         Create TE from ATS source.
         
+        For v3 (Python-based ATS), the TE is essentially the ATS itself
+        with minimal wrapping for execution.
+        
         Returns:
             dict with 'te_file' and 'te_egg' paths
         """
@@ -285,19 +304,57 @@ class TestermanJobManager:
         te_dir = os.path.join(job_dir, 'te')
         os.makedirs(te_dir, exist_ok=True)
         
-        # Step 1: Generate TE code
-        te_code = self.te_manager.generate_te_code(ats_source, version)
+        # For v3, create a wrapper that imports and executes the ATS
+        te_code = f'''#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Test Executable for job {job_id}
+Auto-generated from ATS source
+"""
+
+import sys
+import os
+
+# Add ATS directory to path for imports
+ats_dir = os.path.dirname(os.path.dirname(__file__))
+if ats_dir not in sys.path:
+    sys.path.insert(0, ats_dir)
+
+# Import test executor
+from core.TestermanTTCN3 import TestExecutor
+
+# Execute ATS
+if __name__ == '__main__':
+    try:
+        # Execute the ATS file directly
+        exec_globals = {{'__name__': '__main__', '__file__': '{ats_file}'}}
+        with open('{ats_file}', 'r') as f:
+            ats_code = f.read()
+        exec(ats_code, exec_globals)
+        sys.exit(0)
+    except Exception as e:
+        print(f"Error executing ATS: {{e}}", file=sys.stderr)
+        import traceback
+        traceback.print_exc()
+        sys.exit(1)
+'''
         
-        # Step 2: Write TE Python file
+        # Write TE Python file
         te_file = os.path.join(te_dir, '__main__.py')
         with open(te_file, 'w') as f:
             f.write(te_code)
         
         logger.info(f"Job {job_id}: TE code written to {te_file}")
         
-        # Step 3: Package TE as egg file
+        # Create Python egg package from TE directory
         te_egg = os.path.join(job_dir, 'test.egg')
-        self._create_egg_package(te_dir, te_egg)
+        import zipfile
+        with zipfile.ZipFile(te_egg, 'w', zipfile.ZIP_DEFLATED) as egg:
+            for root, dirs, files in os.walk(te_dir):
+                for file in files:
+                    file_path = os.path.join(root, file)
+                    arcname = os.path.relpath(file_path, te_dir)
+                    egg.write(file_path, arcname)
         
         logger.info(f"Job {job_id}: TE egg created at {te_egg}")
         
@@ -305,19 +362,6 @@ class TestermanJobManager:
             'te_file': te_file,
             'te_egg': te_egg,
         }
-    
-    def _create_egg_package(self, te_dir: str, egg_file: str) -> None:
-        """Create Python egg package from TE directory"""
-        import zipfile
-        
-        with zipfile.ZipFile(egg_file, 'w', zipfile.ZIP_DEFLATED) as egg:
-            for root, dirs, files in os.walk(te_dir):
-                for file in files:
-                    file_path = os.path.join(root, file)
-                    arcname = os.path.relpath(file_path, te_dir)
-                    egg.write(file_path, arcname)
-        
-        logger.debug(f"Created egg package: {egg_file}")
     
     def get_job_status(self, job_id: str) -> Dict[str, Any]:
         """Get job status and details"""

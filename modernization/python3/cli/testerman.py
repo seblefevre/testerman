@@ -127,13 +127,17 @@ class ApiClient:
         """Submit a test job"""
         import urllib.request
         import urllib.error
+        import uuid
         
-        url = self._url('/jobs')
+        url = self._url('/jobs/schedule-ats')
+        # Generate unique job ID
+        job_id = str(uuid.uuid4())[:8]
+        
         data = {
-            'ats_source': ats_source,
-            'name': name or 'UnnamedTest',
-            'parameters': parameters or {},
-            'selected_groups': selected_groups or []
+            'source': ats_source,
+            'job_id': name or job_id,
+            'username': 'cli',
+            'groups': selected_groups or []
         }
         
         try:
@@ -148,8 +152,11 @@ class ApiClient:
                 return json.loads(response.read().decode('utf-8'))
         
         except urllib.error.HTTPError as e:
-            error_data = json.loads(e.read().decode('utf-8'))
-            raise Exception(f"Server error: {error_data.get('message', str(e))}")
+            try:
+                error_data = json.loads(e.read().decode('utf-8'))
+                raise Exception(f"Server error: {error_data.get('message', str(e))}")
+            except:
+                raise Exception(f"Server error: HTTP {e.code}")
         except Exception as e:
             raise Exception(f"Failed to submit job: {e}")
     
@@ -167,8 +174,11 @@ class ApiClient:
         
         try:
             with urllib.request.urlopen(url, timeout=self.timeout) as response:
-                data = json.loads(response.read().decode('utf-8'))
-                return data.get('jobs', [])
+                response_data = json.loads(response.read().decode('utf-8'))
+                # Handle nested 'data' structure from REST API
+                if 'data' in response_data and isinstance(response_data['data'], dict):
+                    return response_data['data'].get('jobs', [])
+                return response_data.get('jobs', [])
         except Exception as e:
             raise Exception(f"Failed to list jobs: {e}")
     
@@ -188,11 +198,15 @@ class ApiClient:
         """Get complete job logs"""
         import urllib.request
         
-        url = self._url(f'/jobs/{job_id}/logs')
+        url = self._url(f'/jobs/{job_id}/log')
         
         try:
             with urllib.request.urlopen(url, timeout=self.timeout) as response:
-                return response.read().decode('utf-8')
+                response_data = json.loads(response.read().decode('utf-8'))
+                # Handle nested 'data' structure from REST API
+                if 'data' in response_data and isinstance(response_data['data'], dict):
+                    return response_data['data'].get('log', '')
+                return response_data.get('log', '')
         except Exception as e:
             raise Exception(f"Failed to get job logs: {e}")
     
@@ -468,9 +482,23 @@ class Commands:
                 selected_groups=args.groups.split(',') if args.groups else None
             )
             
+            # Extract job info from nested response structure
+            if isinstance(result, dict):
+                # Handle nested 'data' structure from REST API
+                if 'data' in result and isinstance(result['data'], dict):
+                    data = result['data']
+                    job_id = data.get('job_id', 'unknown')
+                    status = data.get('status', 'unknown')
+                else:
+                    job_id = result.get('job_id', 'unknown')
+                    status = result.get('status', 'unknown')
+            else:
+                job_id = 'unknown'
+                status = 'unknown'
+            
             print(f"Job submitted successfully")
-            print(f"  Job ID: {result.get('job_id')}")
-            print(f"  Status: {result.get('status')}")
+            print(f"  Job ID: {job_id}")
+            print(f"  Status: {status}")
             
             return 0
         
@@ -491,25 +519,26 @@ class Commands:
                 return 0
             
             # Prepare table
-            headers = ['ID', 'Name', 'Status', 'Duration', 'Verdict']
+            headers = ['ID', 'Name', 'Status', 'Created', 'User']
             rows = []
             
             for job in jobs:
-                duration = job.get('duration', '-')
-                if isinstance(duration, (int, float)):
-                    duration = f"{duration:.1f}s"
+                # Convert timestamp to readable format if present
+                created_at = job.get('created_at', '-')
+                if isinstance(created_at, (int, float)):
+                    from datetime import datetime
+                    created_at = datetime.fromtimestamp(created_at).strftime('%Y-%m-%d %H:%M:%S')
                 
                 rows.append([
-                    job.get('id', '-'),
+                    job.get('job_id', '-'),
                     job.get('name', '-'),
                     job.get('status', '-').upper(),
-                    str(duration),
-                    job.get('verdict', '-').upper() if job.get('verdict') else '-'
+                    str(created_at),
+                    job.get('username', '-')
                 ])
             
-            output = OutputFormatter.format_table(headers, rows)
-            print(output)
-            
+            # Print table
+            print(OutputFormatter.format_table(headers, rows))
             return 0
         
         except Exception as e:

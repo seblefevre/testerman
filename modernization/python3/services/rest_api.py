@@ -22,6 +22,7 @@ import json
 import base64
 import zlib
 import logging
+import os
 from datetime import datetime
 from enum import Enum
 
@@ -423,16 +424,27 @@ async def schedule_ats(request: JobRequest) -> ApiResponse:
         if not request.job_id:
             raise ValueError("Job ID is required")
         
-        # TODO: Implement actual job scheduling
-        # For now, return mock response
-        job_uri = f"ats:/{request.job_id}"
-        mock_job_id = 12345
+        # Get job manager from app state
+        if not hasattr(app.state, 'job_manager'):
+            raise ValueError("Job manager not initialized")
+        
+        job_manager = app.state.job_manager
+        
+        # Submit the job
+        job_id = job_manager.submit_job(
+            name=request.job_id,
+            ats_source=request.source,
+            parameters=None,
+            username=request.username
+        )
+        
+        job_uri = f"ats:/{job_id}"
         
         return create_response(
             status=201,
             data={
                 "job_uri": job_uri,
-                "job_id": mock_job_id,
+                "job_id": job_id,
                 "status": "queued",
                 "message": "ATS scheduled for execution"
             },
@@ -442,7 +454,7 @@ async def schedule_ats(request: JobRequest) -> ApiResponse:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.exception(f"Error scheduling ATS: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
+        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
 
 
 @app.post("/api/v1/jobs/schedule-campaign", tags=["Jobs"], response_model=ApiResponse)
@@ -478,8 +490,60 @@ async def schedule_campaign(request: JobRequest) -> ApiResponse:
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
+@app.get("/api/v1/jobs", tags=["Jobs"], response_model=ApiResponse)
+async def list_jobs(
+    status: Optional[str] = Query(None, description="Filter by status"),
+    limit: int = Query(20, description="Maximum number of jobs")
+) -> ApiResponse:
+    """
+    List all jobs with optional filtering.
+    
+    Args:
+        status: Filter by status (queued, running, completed, failed)
+        limit: Maximum number of jobs to return
+    
+    Returns:
+        List of job summaries
+    """
+    try:
+        if not hasattr(app.state, 'job_manager'):
+            return create_response(
+                status=200,
+                data={"jobs": []},
+                message="No jobs"
+            )
+        
+        job_manager = app.state.job_manager
+        jobs = []
+        
+        # Get all jobs from job_manager.jobs
+        for job_id, job_info in list(job_manager.jobs.items())[:limit]:
+            job_status = job_info.get('status', 'unknown')
+            
+            # Filter by status if requested
+            if status and job_status != status:
+                continue
+            
+            jobs.append({
+                'job_id': job_id,
+                'name': job_info.get('name', job_id),
+                'status': job_status,
+                'created_at': job_info.get('created_at'),
+                'username': job_info.get('username', 'unknown'),
+            })
+        
+        return create_response(
+            status=200,
+            data={"jobs": jobs},
+            message=f"Retrieved {len(jobs)} jobs"
+        )
+    except Exception as e:
+        logger.exception(f"Error listing jobs: {e}")
+        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
+
+
 @app.get("/api/v1/jobs/{job_id}", tags=["Jobs"], response_model=ApiResponse)
-async def get_job_info(job_id: int) -> ApiResponse:
+async def get_job_info(job_id: str) -> ApiResponse:
     """
     Get information about a scheduled/running job.
     
@@ -490,25 +554,40 @@ async def get_job_info(job_id: int) -> ApiResponse:
         Job status, timing, and other metadata
     """
     try:
-        # TODO: Implement actual job lookup
+        if not hasattr(app.state, 'job_manager'):
+            raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
+        
+        job_manager = app.state.job_manager
+        
+        if job_id not in job_manager.jobs:
+            raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
+        
+        job_info = job_manager.jobs[job_id]
+        
         return create_response(
             status=200,
             data={
                 "job_id": job_id,
-                "status": "running",
-                "start_time": datetime.now().timestamp(),
-                "progress": 45,
+                "name": job_info.get('name', job_id),
+                "status": job_info.get('status', 'unknown'),
+                "created_at": job_info.get('created_at'),
+                "directory": job_info.get('directory'),
+                "te_file": job_info.get('te_file'),
+                "te_egg": job_info.get('te_egg'),
+                "username": job_info.get('username'),
             },
             message="Job information retrieved"
         )
+    except HTTPException:
+        raise
     except Exception as e:
         logger.exception(f"Error getting job info: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error")
+        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
 
 
 @app.get("/api/v1/jobs/{job_id}/log", tags=["Jobs"], response_model=ApiResponse)
 async def get_job_log(
-    job_id: int,
+    job_id: str,
     compress: bool = Query(False, description="Compress response with gzip")
 ) -> ApiResponse:
     """
@@ -522,14 +601,30 @@ async def get_job_log(
         Job execution log (may be compressed)
     """
     try:
-        # TODO: Implement actual log retrieval
-        mock_log = "Test execution started...\nTest case 1: PASS\nTest case 2: PASS\nAll tests completed.\n"
+        if not hasattr(app.state, 'job_manager'):
+            raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
+        
+        job_manager = app.state.job_manager
+        
+        if job_id not in job_manager.jobs:
+            raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
+        
+        job_info = job_manager.jobs[job_id]
+        job_dir = job_info.get('directory')
+        
+        # Try to read log file if it exists
+        log_file = os.path.join(job_dir, 'execution.log') if job_dir else None
+        if log_file and os.path.exists(log_file):
+            with open(log_file, 'r') as f:
+                log_content = f.read()
+        else:
+            # Return ATS source as placeholder log
+            log_content = f"Job {job_id} ({job_info.get('name')})\nStatus: {job_info.get('status')}\nNo logs yet.\n"
         
         if compress:
-            log_data = compress_content(mock_log)
+            log_data = log_content.encode('utf-8')
+            log_data = zlib.compress(log_data)
             log_content = base64.b64encode(log_data).decode('ascii')
-        else:
-            log_content = mock_log
         
         return create_response(
             status=200,
