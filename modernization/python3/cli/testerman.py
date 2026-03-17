@@ -7,8 +7,7 @@ Users use this to submit tests, query results, and monitor execution.
 
 Usage:
     testerman ats run <ats-file>              # Run an ATS file
-    testerman ats validate <ats-file>         # Validate an ATS file
-    testerman ats detect <ats-file>           # Detect ATS version
+    testerman ats info <ats-file>             # Get ATS file info (version, metadata)
     testerman job list                        # List jobs
     testerman job status <job-id>             # Get job status
     testerman job watch <job-id>              # Watch job execution
@@ -36,6 +35,23 @@ from pathlib import Path
 from datetime import datetime
 from typing import Dict, List, Optional, Any
 from urllib.parse import urlparse, urljoin
+
+
+def _output(data: Any, use_json: bool) -> None:
+    """Print data as raw JSON (--json) or human-readable YAML (default).
+
+    Falls back to indented JSON if PyYAML is not installed.
+    """
+    if use_json:
+        print(json.dumps(data, indent=2, ensure_ascii=False))
+    else:
+        try:
+            import yaml
+            print(yaml.dump(data, default_flow_style=False, allow_unicode=True,
+                            sort_keys=False).rstrip())
+        except ImportError:
+            print(json.dumps(data, indent=2, ensure_ascii=False))
+
 
 # ============================================================================
 # Configuration Management
@@ -272,6 +288,87 @@ class ApiClient:
             raise Exception(f"Server error: {error_data.get('message', str(e))}")
         except Exception as e:
             raise Exception(f"Failed to set server config: {e}")
+    
+    def build_te(self, ats_source: str, ats_name: str, output_file: str) -> Dict:
+        """Build a Test Executable from ATS source"""
+        import urllib.request
+        import base64
+        
+        url = self._url('/jobs/build-te')
+        
+        data = {
+            'source': ats_source,
+            'job_id': ats_name,  # Server expects job_id, not name
+        }
+        
+        try:
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(data).encode('utf-8'),
+                headers={'Content-Type': 'application/json'},
+                method='POST'
+            )
+            
+            with urllib.request.urlopen(req, timeout=self.timeout) as response:
+                response_data = json.loads(response.read().decode('utf-8'))
+                
+                # Handle nested 'data' structure from REST API
+                if 'data' in response_data and isinstance(response_data['data'], dict):
+                    data_section = response_data['data']
+                    egg_content = data_section.get('egg_file')
+                else:
+                    egg_content = response_data.get('egg_file')
+                
+                # Egg file might be base64 encoded
+                if egg_content:
+                    if isinstance(egg_content, str):
+                        # Assume base64 encoded
+                        try:
+                            egg_bytes = base64.b64decode(egg_content)
+                        except:
+                            egg_bytes = egg_content.encode('utf-8')
+                    else:
+                        egg_bytes = egg_content
+                    
+                    # Write egg file
+                    with open(output_file, 'wb') as f:
+                        f.write(egg_bytes)
+                
+                return response_data
+        
+        except urllib.error.HTTPError as e:
+            try:
+                error_data = json.loads(e.read().decode('utf-8'))
+                raise Exception(f"Server error: {error_data.get('message', str(e))}")
+            except:
+                raise Exception(f"Server error: HTTP {e.code}")
+        except Exception as e:
+            raise Exception(f"Failed to build TE: {e}")
+
+    def ats_info(self, ats_source: str) -> Dict:
+        """Get ATS file info (version, metadata) from server"""
+        import urllib.request
+
+        url = self._url('/jobs/info')
+        data = {'source': ats_source}
+
+        try:
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(data).encode('utf-8'),
+                headers={'Content-Type': 'application/json'},
+                method='POST'
+            )
+            with urllib.request.urlopen(req, timeout=self.timeout) as response:
+                return json.loads(response.read().decode('utf-8'))
+        except urllib.error.HTTPError as e:
+            try:
+                error_data = json.loads(e.read().decode('utf-8'))
+                raise Exception(f"Server error: {error_data.get('message', str(e))}")
+            except:
+                raise Exception(f"Server error: HTTP {e.code}")
+        except Exception as e:
+            raise Exception(f"Failed to get ATS info: {e}")
 
 
 # ============================================================================
@@ -481,25 +578,7 @@ class Commands:
                 parameters=parameters,
                 selected_groups=args.groups.split(',') if args.groups else None
             )
-            
-            # Extract job info from nested response structure
-            if isinstance(result, dict):
-                # Handle nested 'data' structure from REST API
-                if 'data' in result and isinstance(result['data'], dict):
-                    data = result['data']
-                    job_id = data.get('job_id', 'unknown')
-                    status = data.get('status', 'unknown')
-                else:
-                    job_id = result.get('job_id', 'unknown')
-                    status = result.get('status', 'unknown')
-            else:
-                job_id = 'unknown'
-                status = 'unknown'
-            
-            print(f"Job submitted successfully")
-            print(f"  Job ID: {job_id}")
-            print(f"  Status: {status}")
-            
+            _output(result.get('data', result), args.json)
             return 0
         
         except Exception as e:
@@ -513,32 +592,7 @@ class Commands:
                 status=args.status,
                 limit=int(args.limit)
             )
-            
-            if not jobs:
-                print("No jobs found.")
-                return 0
-            
-            # Prepare table
-            headers = ['ID', 'Name', 'Status', 'Created', 'User']
-            rows = []
-            
-            for job in jobs:
-                # Convert timestamp to readable format if present
-                created_at = job.get('created_at', '-')
-                if isinstance(created_at, (int, float)):
-                    from datetime import datetime
-                    created_at = datetime.fromtimestamp(created_at).strftime('%Y-%m-%d %H:%M:%S')
-                
-                rows.append([
-                    job.get('job_id', '-'),
-                    job.get('name', '-'),
-                    job.get('status', '-').upper(),
-                    str(created_at),
-                    job.get('username', '-')
-                ])
-            
-            # Print table
-            print(OutputFormatter.format_table(headers, rows))
+            _output(jobs, args.json)
             return 0
         
         except Exception as e:
@@ -548,15 +602,8 @@ class Commands:
     def cmd_job_status(self, args):
         """Get job status"""
         try:
-            job = self.client.get_job_status(args.job_id)
-            
-            print(f"Job: {job.get('name')} ({args.job_id})")
-            print(f"  Status: {job.get('status')}")
-            print(f"  Verdict: {job.get('verdict', 'pending')}")
-            print(f"  Duration: {job.get('duration', '-')}")
-            print(f"  Started: {job.get('started_at', '-')}")
-            print(f"  Completed: {job.get('completed_at', '-')}")
-            
+            result = self.client.get_job_status(args.job_id)
+            _output(result.get('data', result), args.json)
             return 0
         
         except Exception as e:
@@ -578,7 +625,7 @@ class Commands:
         """Cancel a job"""
         try:
             result = self.client.cancel_job(args.job_id)
-            print(f"Job cancelled: {args.job_id}")
+            _output(result.get('data', result), args.json)
             return 0
         
         except Exception as e:
@@ -636,55 +683,76 @@ class Commands:
             print(f"Error: {e}", file=sys.stderr)
             return 1
     
-    def cmd_ats_validate(self, args):
-        """Validate ATS file"""
+    def cmd_ats_info(self, args):
+        """Get ATS file info (version, metadata) from server"""
+        ats_file = Path(args.file)
+
+        if not ats_file.exists():
+            print(f"Error: File not found: {ats_file}", file=sys.stderr)
+            return 1
+
+        with open(ats_file, 'r') as f:
+            source = f.read()
+
+        try:
+            result = self.client.ats_info(source)
+        except Exception as e:
+            print(f"Error: {e}", file=sys.stderr)
+            return 1
+
+        data = result.get('data', result)
+        _output(data.get('metadata', data), args.json)
+        return 0
+    
+    def cmd_ats_build_te(self, args):
+        """Build Test Executable from ATS file"""
         ats_file = Path(args.file)
         
         if not ats_file.exists():
             print(f"Error: File not found: {ats_file}", file=sys.stderr)
             return 1
         
-        print(f"Validating ATS file: {ats_file}")
-        
-        # Read file
+        # Read ATS source
         with open(ats_file, 'r') as f:
             source = f.read()
         
-        # Would validate via API
-        print(f"✓ File syntax valid")
-        print(f"✓ ATS file loaded successfully")
-        print(f"  Size: {len(source)} bytes")
+        # Determine output file
+        output_file = args.output if args.output else f"{ats_file.stem}.egg"
+        output_path = Path(output_file).resolve()
         
-        return 0
-    
-    def cmd_ats_detect(self, args):
-        """Detect ATS version"""
-        ats_file = Path(args.file)
+        try:
+            print(f"Building Test Executable from: {ats_file}")
+            print(f"Output file: {output_path}")
+            
+            # Call client to build TE (will use detected language API)
+            result = self.client.build_te(
+                ats_source=source,
+                ats_name=ats_file.stem,
+                output_file=str(output_path)
+            )
+            
+            # Check if file was created
+            if output_path.exists():
+                file_size = output_path.stat().st_size
+                print(f"✓ Test Executable built successfully")
+                print(f"  File: {output_path}")
+                print(f"  Size: {file_size} bytes")
+                return 0
+            else:
+                print(f"Error: Output file was not created", file=sys.stderr)
+                return 1
         
-        if not ats_file.exists():
-            print(f"Error: File not found: {ats_file}", file=sys.stderr)
+        except Exception as e:
+            print(f"Error: {e}", file=sys.stderr)
             return 1
-        
-        # Simple version detection
-        with open(ats_file, 'r') as f:
-            content = f.read()
-        
-        if 'TTCN-3' in content or 'ttcn3' in content.lower():
-            version = 'TTCN-3'
-        elif 'TestCase' in content:
-            version = 'legacy'
-        else:
-            version = 'unknown'
-        
-        print(f"Detected ATS version: {version}")
-        return 0
     
     def cmd_config_show(self, args):
         """Display configuration"""
-        print("Testerman Configuration:")
-        print(f"  Server URL: {self.config.get_server_url()}")
-        print(f"  Timeout: {self.config.get_timeout()}s")
-        print(f"  Output Format: {self.config.get_output_format()}")
+        _output({
+            'server_url': self.config.get_server_url(),
+            'timeout': self.config.get_timeout(),
+            'output_format': self.config.get_output_format(),
+        }, args.json)
         return 0
     
     def cmd_config_set(self, args):
@@ -700,31 +768,17 @@ class Commands:
     def cmd_server_status(self, args):
         """Get server status"""
         try:
-            status = self.client.get_server_status()
-            
-            print("Server Status")
-            print(f"  Active: {'Yes' if status.get('active') else 'No'}")
-            print(f"  Framework Version: {status.get('framework_version', '-')}")
-            
-            stats = status.get('statistics', {})
-            print("\nStatistics")
-            print(f"  Total Tests: {stats.get('total_tests', 0)}")
-            print(f"  Passed: {stats.get('passed', 0)}")
-            print(f"  Failed: {stats.get('failed', 0)}")
-            print(f"  Success Rate: {stats.get('success_rate', 0):.1%}")
-            
-            versions = status.get('versions_supported', [])
-            print(f"\nSupported Versions: {', '.join(versions)}")
-            
+            result = self.client.get_server_status()
+            _output(result.get('data', result), args.json)
             return 0
         
         except Exception as e:
             print(f"Error: {e}", file=sys.stderr)
             return 1
     
-    def cmd_server_config(self, args):
+    def cmd_server_config(self, config_args, use_json=False):
         """Manage server configuration"""
-        if not args or args[0] == 'help':
+        if not config_args or config_args[0] == 'help':
             print("Usage: testerman server config [show|get|set]")
             print()
             print("Subcommands:")
@@ -733,67 +787,40 @@ class Commands:
             print("  set <key> <value>    Set configuration value")
             return 0
         
-        subcommand = args[0]
+        subcommand = config_args[0]
         
         if subcommand == 'show':
-            return self.cmd_server_config_show()
+            return self.cmd_server_config_show(use_json=use_json)
         elif subcommand == 'get':
-            if len(args) < 2:
+            if len(config_args) < 2:
                 print("Error: 'get' requires a key argument", file=sys.stderr)
                 return 1
-            return self.cmd_server_config_get(args[1])
+            return self.cmd_server_config_get(config_args[1], use_json=use_json)
         elif subcommand == 'set':
-            if len(args) < 3:
+            if len(config_args) < 3:
                 print("Error: 'set' requires key and value arguments", file=sys.stderr)
                 return 1
-            return self.cmd_server_config_set(args[1], ' '.join(args[2:]))
+            return self.cmd_server_config_set(config_args[1], ' '.join(config_args[2:]))
         else:
             print(f"Error: Unknown subcommand '{subcommand}'", file=sys.stderr)
             return 1
     
-    def cmd_server_config_show(self):
+    def cmd_server_config_show(self, use_json=False):
         """Show all server configuration"""
         try:
             result = self.client.get_server_config()
-            
-            if 'error' in result and result['error']:
-                print(f"Error: {result.get('message', 'Unknown error')}", file=sys.stderr)
-                return 1
-            
-            config = result.get('data', {})
-            if not config:
-                print("No configuration available")
-                return 0
-            
-            print("Server Configuration")
-            print("-" * 60)
-            
-            # Sort and display configuration
-            for key in sorted(config.keys()):
-                value = config[key]
-                print(f"  {key}: {value}")
-            
+            _output(result.get('data', result), use_json)
             return 0
         
         except Exception as e:
             print(f"Error: {e}", file=sys.stderr)
             return 1
     
-    def cmd_server_config_get(self, key: str):
+    def cmd_server_config_get(self, key: str, use_json=False):
         """Get specific configuration value"""
         try:
             result = self.client.get_server_config(key)
-            
-            if 'error' in result and result['error']:
-                print(f"Error: {result.get('message', 'Unknown error')}", file=sys.stderr)
-                return 1
-            
-            value = result.get('data')
-            if value is None:
-                print(f"Configuration key '{key}' not found", file=sys.stderr)
-                return 1
-            
-            print(f"{key}: {value}")
+            _output(result.get('data', result), use_json)
             return 0
         
         except Exception as e:
@@ -839,7 +866,7 @@ Examples:
     parser.add_argument('--version', action='version', version='testerman 4.0.0')
     parser.add_argument('--config', help='Configuration file')
     parser.add_argument('--server', help='Server URL')
-    parser.add_argument('--json', action='store_true', help='JSON output')
+    parser.add_argument('--json', action='store_true', help='Output raw JSON instead of formatted YAML (can appear anywhere in the command)')
     
     subparsers = parser.add_subparsers(dest='command', help='Command')
     
@@ -879,13 +906,14 @@ Examples:
     run_parser.add_argument('--param', action='append', default=[], help='Parameters (KEY=VALUE)')
     run_parser.add_argument('--groups', help='Selected groups (comma-separated)')
     
-    # ats validate
-    validate_parser = ats_subparsers.add_parser('validate', help='Validate ATS file')
-    validate_parser.add_argument('file', help='ATS file to validate')
+    # ats info
+    info_parser = ats_subparsers.add_parser('info', help='Get ATS file info (version, metadata)')
+    info_parser.add_argument('file', help='ATS file to analyze')
     
-    # ats detect
-    detect_parser = ats_subparsers.add_parser('detect', help='Detect ATS version')
-    detect_parser.add_argument('file', help='ATS file to analyze')
+    # ats build-te
+    build_te_parser = ats_subparsers.add_parser('build-te', help='Build Test Executable from ATS file')
+    build_te_parser.add_argument('file', help='ATS file to build')
+    build_te_parser.add_argument('-o', '--output', help='Output egg file (default: <ats-file>.egg)')
     
     # Config commands
     config_parser = subparsers.add_parser('config', help='Configuration management')
@@ -910,7 +938,13 @@ Examples:
     server_config_parser = server_subparsers.add_parser('config', help='Manage server configuration')
     server_config_parser.add_argument('config_args', nargs='*', help='Config subcommand and arguments')
     
-    args = parser.parse_args()
+    args, unknown_args = parser.parse_known_args()
+    # --json is allowed after any subcommand (e.g. testerman ats info file --json)
+    if '--json' in unknown_args:
+        args.json = True
+        unknown_args.remove('--json')
+    if unknown_args:
+        parser.error(f"Unrecognized arguments: {' '.join(unknown_args)}")
     
     # Load configuration
     config = ConfigManager()
@@ -918,8 +952,6 @@ Examples:
     # Override with command-line options
     if args.server:
         config.set('server', 'url', args.server)
-    if args.json:
-        config.set('client', 'output_format', 'json')
     
     # Create API client
     client = ApiClient(
@@ -950,10 +982,10 @@ Examples:
         elif args.command == 'ats':
             if args.ats_command == 'run':
                 return commands.cmd_ats_run(args)
-            elif args.ats_command == 'validate':
-                return commands.cmd_ats_validate(args)
-            elif args.ats_command == 'detect':
-                return commands.cmd_ats_detect(args)
+            elif args.ats_command == 'info':
+                return commands.cmd_ats_info(args)
+            elif args.ats_command == 'build-te':
+                return commands.cmd_ats_build_te(args)
             else:
                 ats_parser.print_help()
                 return 0
@@ -971,7 +1003,7 @@ Examples:
             if args.server_command == 'status':
                 return commands.cmd_server_status(args)
             elif args.server_command == 'config':
-                return commands.cmd_server_config(args.config_args)
+                return commands.cmd_server_config(args.config_args, use_json=args.json)
             else:
                 server_parser.print_help()
                 return 0

@@ -88,7 +88,8 @@ def setup_logging(verbose: bool = False) -> logging.Logger:
     return logging.getLogger('TestermanServer')
 
 
-logger = None
+# Initialize module-level logger (will be reconfigured when setup_logging() is called)
+logger = logging.getLogger('TestermanServer')
 
 
 # ============================================================================
@@ -169,8 +170,23 @@ class TestermanJobManager:
         self.lock = threading.RLock()
         self.document_root = cm.get('testerman.document_root')
         
+        # Calculate te_support_root path
+        # __file__ is core/TestermanServer.py, so go up 2 levels to modernization/python3
+        modernization_python3_root = os.path.dirname(os.path.dirname(__file__))
+        self.te_support_root = os.path.join(modernization_python3_root, 'te_support')
+        
+        # Add te_support to sys.path for imports
+        if self.te_support_root not in sys.path:
+            sys.path.insert(0, self.te_support_root)
+        
         # Create document root if needed
         os.makedirs(self.document_root, exist_ok=True)
+        
+        # Validate te_support structure
+        if not os.path.exists(self.te_support_root):
+            logger.warning(f"te_support directory not found at {self.te_support_root}")
+        else:
+            logger.debug(f"te_support initialized at {self.te_support_root}")
         
         logger.info("JobManager initialized")
     
@@ -206,7 +222,8 @@ class TestermanJobManager:
             if not validation['valid']:
                 raise ValueError(f"Invalid ATS: {', '.join(validation.get('errors', []))}")
             
-            detected_version = validation.get('version', 'v3')
+            language_api = validation.get('language_api', 'v3')
+            detected_metadata = validation.get('metadata', {})
             
             # Step 2: Generate job ID
             import uuid
@@ -225,7 +242,7 @@ class TestermanJobManager:
             
             # Step 4: Create TE from ATS
             try:
-                te_result = self._create_te(job_id, ats_source, ats_file, detected_version)
+                te_result = self._create_te(job_id, ats_source, ats_file, language_api)
                 
                 # Store job metadata
                 with self.lock:
@@ -235,7 +252,8 @@ class TestermanJobManager:
                         'ats_file': ats_file,
                         'te_file': te_result['te_file'],
                         'te_egg': te_result['te_egg'],
-                        'version': detected_version,
+                        'language_api': language_api,
+                        'ats_metadata': detected_metadata,
                         'parameters': parameters or {},
                         'directory': job_dir,
                         'created_at': time.time(),
@@ -253,36 +271,152 @@ class TestermanJobManager:
                 self.jobs[job_id]['status'] = 'failed'
                 raise
     
-    def _validate_ats(self, ats_source: str) -> Dict[str, Any]:
-        """Validate ATS source code"""
+    def _extract_metadata(self, ats_source: str) -> Optional[Dict[str, Any]]:
+        """
+        Extract JSON metadata from ATS source.
+        
+        The metadata section is expected at the beginning of the file:
+        # __METADATA__BEGIN__
+        # { ... JSON metadata ... }
+        # __METADATA__END__
+        
+        Returns:
+            Parsed metadata dict, or None if not found
+        """
+        import json
+        import re
+        
+        # Find metadata section
+        metadata_pattern = r'^#\s*__METADATA__BEGIN__\s*\n((?:#.*\n)*)#\s*__METADATA__END__'
+        match = re.search(metadata_pattern, ats_source, re.MULTILINE)
+        
+        if not match:
+            return None
+        
+        # Extract metadata content (removing comment markers)
+        metadata_text = match.group(1)
+        # Remove '# ' prefix from each line
+        lines = [line.lstrip('# ') for line in metadata_text.split('\n') if line.strip()]
+        json_str = '\n'.join(lines)
+        
         try:
-            # For now, just detect version from content
-            # A simple validation check
+            metadata = json.loads(json_str)
+            return metadata
+        except json.JSONDecodeError as e:
+            logger.warning(f"Failed to parse metadata JSON: {e}")
+            return None
+    
+    def _validate_ats(self, ats_source: str) -> Dict[str, Any]:
+        """
+        Validate ATS source code and extract metadata.
+        
+        New validation model:
+        - Requires JSON metadata section at the beginning
+        - Metadata must contain a 'language_api' field (e.g. 'v3')
+        - If 'language_api' field is missing, defaults to 'v3'
+        - If no metadata is found, file is considered unsupported
+        """
+        try:
+            # Basic validation
             if not ats_source or not ats_source.strip():
                 return {
                     'valid': False,
-                    'version': None,
+                    'language_api': None,
+                    'metadata': None,
                     'errors': ['ATS source is empty']
                 }
             
-            # Detect version by checking imports and content
-            if 'from core.TestermanTTCN3 import' in ats_source or 'TestCase' in ats_source:
-                version = 'v3'
-            else:
-                version = 'v3'  # Default to v3
+            # Extract metadata
+            metadata = self._extract_metadata(ats_source)
+            
+            if metadata is None:
+                return {
+                    'valid': False,
+                    'language_api': None,
+                    'metadata': None,
+                    'errors': ['No JSON metadata found. ATS file must contain __METADATA__BEGIN__ / __METADATA__END__ section with JSON format.']
+                }
+            
+            # Get language API from metadata, default to 'v3'
+            language_api = metadata.get('language_api', 'v3')
+            if not isinstance(language_api, str):
+                language_api = f'v{language_api}'
+            
+            logger.debug(f"Extracted ATS metadata: language_api={language_api}")
             
             return {
                 'valid': True,
-                'version': version,
+                'language_api': language_api,
+                'metadata': metadata,
                 'errors': []
             }
         except Exception as e:
             logger.error(f"ATS validation error: {e}")
             return {
                 'valid': False,
-                'version': None,
+                'language_api': None,
+                'metadata': None,
                 'errors': [str(e)]
             }
+    
+    def build_te(
+        self,
+        ats_source: str,
+        ats_name: str,
+        job_id: str
+    ) -> str:
+        """
+        Build a Test Executable from ATS source without running it.
+        
+        This is used by the CLI to build standalone TEs that can be packaged
+        as egg files without the need to schedule and execute a job.
+        
+        Args:
+            ats_source: ATS source code
+            ats_name: Name for the ATS/TE
+            job_id: Unique identifier for this TE build
+        
+        Returns:
+            Path to the generated egg file
+        """
+        with self.lock:
+            try:
+                logger.debug(f"build_te() called: job_id={job_id}, ats_name={ats_name}")
+                logger.debug(f"ATS source size: {len(ats_source)} bytes")
+                
+                # Validate ATS
+                validation = self._validate_ats(ats_source)
+                if not validation['valid']:
+                    raise ValueError(f"Invalid ATS: {', '.join(validation.get('errors', []))}")
+                
+                language_api = validation.get('language_api', 'v3')
+                detected_metadata = validation.get('metadata', {})
+                logger.info(f"TE {job_id}: Language API: {language_api}")
+                logger.debug(f"TE {job_id}: ATS metadata: {detected_metadata}")
+                
+                # Create temporary directory for TE
+                import tempfile
+                temp_dir = tempfile.mkdtemp(prefix=f"te_build_{job_id}_")
+                logger.debug(f"TE {job_id}: Created temp directory: {temp_dir}")
+                
+                # Save ATS source
+                ats_file = os.path.join(temp_dir, 'source.ats')
+                with open(ats_file, 'w') as f:
+                    f.write(ats_source)
+                logger.debug(f"TE {job_id}: Saved ATS source to {ats_file}")
+                
+                # Create TE from ATS
+                logger.info(f"TE {job_id}: Starting TE creation for language API {language_api}")
+                te_result = self._create_te(job_id, ats_source, ats_file, language_api)
+                
+                logger.info(f"TE {job_id}: Built successfully at {te_result['te_egg']}")
+                logger.debug(f"TE {job_id}: TE file: {te_result['te_file']}")
+                
+                return te_result['te_egg']
+            
+            except Exception as e:
+                logger.error(f"Failed to build TE {job_id}: {e}")
+                raise
     
     def _create_te(
         self,
@@ -292,76 +426,67 @@ class TestermanJobManager:
         version: str
     ) -> Dict[str, str]:
         """
-        Create TE from ATS source.
+        Dispatcher to version-specific TE builders.
         
-        For v3 (Python-based ATS), the TE is essentially the ATS itself
-        with minimal wrapping for execution.
+        Delegates TE creation to the appropriate language API version builder.
+        Each version has its own builder in te_support/vX/builder.py
         
-        Returns:
-            dict with 'te_file' and 'te_egg' paths
+        @type  job_id: str
+        @param job_id: unique job identifier
+        @type  ats_source: str
+        @param ats_source: the ATS source code
+        @type  ats_file: str
+        @param ats_file: path to the ATS source file
+        @type  version: str
+        @param version: language API version (e.g., 'v3')
+        
+        @rtype: dict
+        @returns: dict with 'te_file' and 'te_egg' paths
         """
-        job_dir = os.path.dirname(ats_file)
-        te_dir = os.path.join(job_dir, 'te')
-        os.makedirs(te_dir, exist_ok=True)
+        try:
+            # Get the builder for this version
+            builder_module = self._get_version_builder(version)
+            builder = builder_module.TeBuilder(self.te_support_root)
+            
+            # Delegate to version-specific builder
+            return builder.create_te(job_id, ats_source, ats_file, version)
         
-        # For v3, create a wrapper that imports and executes the ATS
-        te_code = f'''#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""
-Test Executable for job {job_id}
-Auto-generated from ATS source
-"""
-
-import sys
-import os
-
-# Add ATS directory to path for imports
-ats_dir = os.path.dirname(os.path.dirname(__file__))
-if ats_dir not in sys.path:
-    sys.path.insert(0, ats_dir)
-
-# Import test executor
-from core.TestermanTTCN3 import TestExecutor
-
-# Execute ATS
-if __name__ == '__main__':
-    try:
-        # Execute the ATS file directly
-        exec_globals = {{'__name__': '__main__', '__file__': '{ats_file}'}}
-        with open('{ats_file}', 'r') as f:
-            ats_code = f.read()
-        exec(ats_code, exec_globals)
-        sys.exit(0)
-    except Exception as e:
-        print(f"Error executing ATS: {{e}}", file=sys.stderr)
-        import traceback
-        traceback.print_exc()
-        sys.exit(1)
-'''
+        except Exception as e:
+            logger.error(f"Job {job_id}: Failed to create TE: {e}")
+            raise
+    
+    def _get_version_builder(self, version: str):
+        """
+        Get the builder module for a specific language API version.
         
-        # Write TE Python file
-        te_file = os.path.join(te_dir, '__main__.py')
-        with open(te_file, 'w') as f:
-            f.write(te_code)
+        @type  version: str
+        @param version: language API version (e.g., 'v3')
         
-        logger.info(f"Job {job_id}: TE code written to {te_file}")
-        
-        # Create Python egg package from TE directory
-        te_egg = os.path.join(job_dir, 'test.egg')
-        import zipfile
-        with zipfile.ZipFile(te_egg, 'w', zipfile.ZIP_DEFLATED) as egg:
-            for root, dirs, files in os.walk(te_dir):
-                for file in files:
-                    file_path = os.path.join(root, file)
-                    arcname = os.path.relpath(file_path, te_dir)
-                    egg.write(file_path, arcname)
-        
-        logger.info(f"Job {job_id}: TE egg created at {te_egg}")
-        
-        return {
-            'te_file': te_file,
-            'te_egg': te_egg,
+        @rtype: module
+        @returns: the builder module for the version
+        """
+        supported_versions = {
+            'v3': 'v3',
+            # Future versions can be added here: 'v2': 'v2', 'v4': 'v4'
         }
+        
+        if version not in supported_versions:
+            raise ValueError(f"Unsupported language API version: {version}")
+        
+        try:
+            # Import the version-specific builder module
+            # The te_support directory is already in sys.path from __init__
+            version_path = supported_versions[version]
+            
+            # Use importlib for dynamic import to avoid path issues
+            import importlib
+            builder_module = importlib.import_module(f'{version_path}.builder')
+            
+            logger.debug(f"Loaded builder for version {version}")
+            return builder_module
+        
+        except ImportError as e:
+            raise ImportError(f"Failed to load builder for version {version}: {e}")
     
     def get_job_status(self, job_id: str) -> Dict[str, Any]:
         """Get job status and details"""

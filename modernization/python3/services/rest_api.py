@@ -112,6 +112,11 @@ class JobRequest(BaseModel):
     groups: Optional[List[str]] = Field(None, description="Test groups to execute")
 
 
+class AtsInfoRequest(BaseModel):
+    """Request to get info about an ATS source"""
+    source: str = Field(..., description="ATS source code (UTF-8)")
+
+
 class JobInfo(BaseModel):
     """Information about a scheduled/running job"""
     job_id: str
@@ -488,6 +493,138 @@ async def schedule_campaign(request: JobRequest) -> ApiResponse:
     except Exception as e:
         logger.exception(f"Error scheduling campaign: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
+
+
+
+@app.post("/api/v1/jobs/info", tags=["Jobs"], response_model=ApiResponse)
+async def ats_info(request: AtsInfoRequest) -> ApiResponse:
+    """
+    Get information about an ATS file (version, metadata).
+    
+    Analyzes the ATS source to extract metadata and determine which
+    language API version it targets.
+    
+    Args:
+        request: Job request with ATS source
+    
+    Returns:
+        Version information and ATS metadata
+    
+    Raises:
+        HTTPException: If ATS is invalid or version cannot be determined
+    """
+    try:
+        logger.info("ATS info request received")
+        logger.debug(f"Source size: {len(request.source)} bytes")
+        
+        # Validate input
+        if not request.source:
+            raise ValueError("ATS source cannot be empty")
+        
+        # Get job manager from app state
+        if not hasattr(app.state, 'job_manager'):
+            raise ValueError("Job manager not initialized")
+        
+        job_manager = app.state.job_manager
+        
+        # Validate and extract metadata
+        validation = job_manager._validate_ats(request.source)
+        
+        if not validation['valid']:
+            errors = validation.get('errors', ['Unknown error'])
+            logger.warning(f"ATS validation failed: {errors}")
+            raise ValueError(f"Unsupported ATS file: {', '.join(errors)}")
+        
+        return create_response(
+            status=200,
+            data={
+                "metadata": validation.get('metadata', {}),
+            },
+            message="ATS info retrieved"
+        )
+    
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.exception(f"Error getting ATS info: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to get ATS info: {str(e)}")
+
+
+@app.post("/api/v1/jobs/build-te", tags=["Jobs"], response_model=ApiResponse)
+async def build_te(request: JobRequest) -> ApiResponse:
+    """
+    Build a Test Executable (TE) from an ATS source.
+    
+    Takes ATS source code and builds it into an egg file using the appropriate
+    language API version. Returns the egg file as binary data.
+    
+    Args:
+        request: Job request with ATS source and name
+    
+    Returns:
+        Egg file content (base64 encoded) and metadata
+    
+    Raises:
+        HTTPException: If ATS is invalid or building fails
+    """
+    try:
+        logger.info(f"Build-TE request received: job_id={request.job_id}")
+        logger.debug(f"Build-TE source size: {len(request.source)} bytes")
+        
+        # Validate input
+        if not request.source:
+            raise ValueError("ATS source cannot be empty")
+        if not request.job_id:
+            raise ValueError("Job name/ID is required")
+        
+        # Get job manager from app state
+        if not hasattr(app.state, 'job_manager'):
+            raise ValueError("Job manager not initialized")
+        
+        job_manager = app.state.job_manager
+        logger.debug(f"Job manager initialized: {type(job_manager).__name__}")
+        
+        # Build the TE (this uses the version-specific builder dispatcher)
+        try:
+            logger.info(f"Starting TE build for: {request.job_id}")
+            egg_path = job_manager.build_te(
+                ats_source=request.source,
+                ats_name=request.job_id,
+                job_id=request.job_id
+            )
+            
+            logger.info(f"TE built successfully: {egg_path}")
+            
+            # Read the egg file
+            with open(egg_path, 'rb') as f:
+                egg_data = f.read()
+            
+            logger.info(f"Egg file size: {len(egg_data)} bytes")
+            
+            # Base64 encode for JSON transport
+            egg_b64 = base64.b64encode(egg_data).decode('utf-8')
+            logger.debug(f"Base64 encoded egg size: {len(egg_b64)} bytes")
+            
+            return create_response(
+                status=200,
+                data={
+                    "egg_file": egg_b64,
+                    "egg_size": len(egg_data),
+                    "name": request.job_id,
+                    "message": "TE built successfully"
+                },
+                message="Test Executable built successfully"
+            )
+        
+        except Exception as e:
+            logger.exception(f"Error building TE: {e}")
+            raise
+    
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.exception(f"Error building TE: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to build TE: {str(e)}")
 
 
 @app.get("/api/v1/jobs", tags=["Jobs"], response_model=ApiResponse)
@@ -1180,14 +1317,14 @@ def custom_openapi():
 
         ## Migration from XML-RPC
 
-        See [Migration Guide](https://testerman.org/docs/migration/xmlrpc-to-rest) for mapping
+        See [Migration Guide](https://testerman.fr/docs/migration/xmlrpc-to-rest) for mapping
         old XML-RPC calls to new REST endpoints.
         """,
         routes=app.routes,
     )
 
     openapi_schema["info"]["x-logo"] = {
-        "url": "https://testerman.org/logo.png"
+        "url": "https://testerman.fr/logo.png"
     }
 
     app.openapi_schema = openapi_schema
