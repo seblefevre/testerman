@@ -4,14 +4,64 @@
 # Handles TE building for language API v3
 ##
 
+import io
+import json
 import os
+import re
 import sys
 import logging
+import time
+import tokenize
 import zipfile
+from datetime import datetime
 from typing import Dict, Any, Optional
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
+
+
+def _smart_reindent(code: str, indent_str: str = '    ', extra_levels: int = 1) -> str:
+    """
+    Python 3 port of the original TEFactory.smartReindent().
+
+    Re-indents ATS source code so it can sit inside a try: block inside the
+    generated TE.  Uses the Python tokenizer, so multi-line string literals
+    (docstrings, etc.) are reproduced verbatim without extra indentation being
+    injected into their content.
+
+    Tabs in the original source are replaced by ``indent_str`` (4 spaces by
+    default), and ``extra_levels`` additional indent levels are prepended to
+    every logical line.
+
+    Falls back to a simple line-prefix approach if tokenization fails (e.g.
+    the ATS already contains a syntax error).
+    """
+    source = io.StringIO(code)
+    last_tok_end_pos = 0
+    last_tok_line = 0
+    indent_level = 0
+    ret: list = []
+    try:
+        for toknum, tokval, (srow, scol), (erow, ecol), tok_line in tokenize.generate_tokens(source.readline):
+            if toknum == tokenize.INDENT:
+                indent_level += 1
+            elif toknum == tokenize.DEDENT:
+                indent_level -= 1
+            else:
+                if last_tok_line < srow:
+                    # New logical line: add the extra outer indent + block indent
+                    ret.append(extra_levels * indent_str)
+                    last_tok_line = erow
+                    ret.append(indent_level * indent_str)
+                else:
+                    # Same line: preserve original spacing between tokens
+                    ret.append(tok_line[last_tok_end_pos:scol])
+                last_tok_end_pos = ecol
+                ret.append(tokval)
+    except tokenize.TokenError:
+        # Fallback: simple prefix on every line (doesn't handle multiline strings)
+        return '\n'.join(extra_levels * indent_str + line for line in code.splitlines())
+    return ''.join(ret)
 
 
 class TeBuilder:
@@ -111,51 +161,113 @@ class TeBuilder:
             traceback.print_exc()
             raise
     
+    def _extract_metadata(self, ats_source: str) -> Dict[str, Any]:
+        """
+        Extract JSON metadata from ATS source code.
+
+        Looks for a block delimited by::
+
+            # __METADATA__BEGIN__
+            # { ... JSON ... }
+            # __METADATA__END__
+
+        Returns an empty dict if no metadata section is found.
+        """
+        pattern = r'^#\s*__METADATA__BEGIN__\s*\n((?:#.*\n)*)#\s*__METADATA__END__'
+        match = re.search(pattern, ats_source, re.MULTILINE)
+        if not match:
+            return {}
+        raw = match.group(1)
+        lines = [line.lstrip('# ') for line in raw.split('\n') if line.strip()]
+        json_str = '\n'.join(lines)
+        try:
+            return json.loads(json_str)
+        except Exception as e:
+            logger.warning(f"Failed to parse ATS metadata JSON: {e}")
+            return {}
+
     def _render_template(self, job_id: str, ats_source: str, ats_file: str) -> str:
         """
         Render the Jinja2 template with ATS source.
-        
+
         @type  job_id: str
         @param job_id: job identifier
         @type  ats_source: str
         @param ats_source: ATS source code
         @type  ats_file: str
         @param ats_file: path to ATS file
-        
+
         @rtype: str
         @returns: rendered TE code
         """
         try:
             import jinja2
-            from datetime import datetime
-            
+
             # Create Jinja2 environment pointing to v3 directory
             jinja_env = jinja2.Environment(
                 loader=jinja2.FileSystemLoader(self.v3_dir),
                 trim_blocks=True,
-                lstrip_blocks=True
+                lstrip_blocks=True,
+                keep_trailing_newline=True,
             )
-            
+
+            # Register pyrepr filter so templates can use {{ var | pyrepr }}
+            # to produce a valid Python literal representation of any value.
+            jinja_env.filters['pyrepr'] = repr
+
+            # Register reindent filter: Python 3 port of smartReindent().
+            # Used for inline ATS source expansion: {{ source_ats | reindent }}
+            jinja_env.filters['reindent'] = _smart_reindent
+
             # Load template
             template = jinja_env.get_template('template.jinja2')
-            
-            # Prepare context
+
+            # Derive basic IDs
             ats_name = os.path.splitext(os.path.basename(ats_file))[0]
+            # Build a stable ATS identifier: use the repository-relative path
+            # when available, otherwise just the basename.
+            ats_id = ats_name
+
+            # Extract metadata from the ATS source
+            metadata = self._extract_metadata(ats_source)
+
+            now = datetime.utcnow()
+            gen_timestamp = time.time()
+
+            # Full template context
             context = {
-                'ats_name': ats_name,
-                'ats_source': ats_source,
-                'timestamp': datetime.now().isoformat(),
-                'version': 'v3',
-                'log_level': 'info',
-                'parameters': {},
+                # Generation-time identifiers
+                'ats_id':                ats_id,
+                'ats_dir_in_te_package': 'ats',   # sub-dir name inside egg
+                'ts_version':            '4.0.0',
+                'ts_name':               'Testerman Server',
+                'gen_time':              now.strftime('%Y-%m-%d %H:%M:%S UTC'),
+                'gen_timestamp':         gen_timestamp,
+
+                # Network defaults (can be overridden at TE runtime)
+                'il_port':               40000,
+                'tacs_port':             40001,
+
+                # Runtime limits
+                'max_log_payload_size':  64 * 1024,
+
+                # Plugin search paths (empty by default; configurable at runtime)
+                'probe_paths':           [],
+                'codec_paths':           [],
+
+                # ATS-level metadata (parameters, groups, description, …)
+                'metadata':              metadata,
+
+                # The ATS source code itself
+                'source_ats':            ats_source,
             }
-            
+
             # Render template
             te_code = template.render(context)
-            
+
             logger.debug(f"Job {job_id}: Template rendered successfully")
             return te_code
-        
+
         except jinja2.TemplateError as e:
             raise Exception(f"Template rendering failed: {e}")
         except Exception as e:
@@ -164,21 +276,53 @@ class TeBuilder:
     def _create_egg_package(self, te_dir: str, egg_path: str) -> None:
         """
         Create a Python egg package from the TE directory.
-        
+
+        The resulting zip/egg contains:
+        - ``__main__.py``      – the rendered TE script
+        - ``TestermanTTCN3.py`` – the v3 TTCN-3 runtime
+        - ``TestermanTCI.py``  – TCI logging interface
+        - ``TestermanSA.py``   – TRI system adapter
+        - ``TestermanPA.py``   – TRI platform adapter (timers)
+        - ``TestermanCD.py``   – codec dispatcher
+        - ``CodecManager.py``  – codec manager
+
+        When run with ``python test.egg``, Python adds the zip to sys.path
+        so all bundled modules resolve to the self-contained copies.
+
         @type  te_dir: str
-        @param te_dir: directory containing TE files
+        @param te_dir: directory containing TE files (must include __main__.py)
         @type  egg_path: str
         @param egg_path: path where egg file should be created
         """
+        # All runtime modules that must be bundled inside the egg
+        modules_to_bundle = [
+            'TestermanTTCN3.py',
+            'TestermanTCI.py',
+            'TestermanSA.py',
+            'TestermanPA.py',
+            'TestermanCD.py',
+            'CodecManager.py',
+        ]
+
         try:
             with zipfile.ZipFile(egg_path, 'w', zipfile.ZIP_DEFLATED) as egg:
+                # Add all files from te_dir at the root of the zip
                 for root, dirs, files in os.walk(te_dir):
                     for file in files:
                         file_path = os.path.join(root, file)
                         arcname = os.path.relpath(file_path, te_dir)
                         egg.write(file_path, arcname)
-            
+
+                # Bundle all v3 runtime modules so the TE is self-contained
+                for module in modules_to_bundle:
+                    src = os.path.join(self.v3_dir, module)
+                    if os.path.exists(src):
+                        egg.write(src, module)
+                        logger.debug(f"Bundled {module} into egg")
+                    else:
+                        logger.warning(f"{module} not found at {src}; TE may not be portable")
+
             logger.debug(f"Egg package created: {egg_path}")
-        
+
         except Exception as e:
             raise Exception(f"Failed to create egg package: {e}")

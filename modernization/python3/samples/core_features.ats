@@ -32,7 +32,7 @@
 # Testerman core feature (TTCN-3 oriented) auto tests.
 #
 ##
-
+ 
 ##
 # templates (messages) definitions
 ##
@@ -44,1306 +44,1984 @@
 ##
 
 class TC_TIMER(TestCase):
-"""
-Basic Timer Management.
-Run two timers, etc.
-"""
-def body(self):
- autotest: timer basic management")
-Let's define a timer
-= Timer(1.5)
-Start and stop.
-Restart, timeout
-t.TIMEOUT,
-log("timeout correctly received"),
-setverdict("pass"),
-Multiple timers.
-= Timer(3.0)
-= Timer(1.0)
-t2.TIMEOUT,
-log("Shortest timeout correctly received"),
-t1.stop(),
-setverdict("pass"),
-t1.TIMEOUT,
-log("Sorry, the longuest timeout was received first"),
-setverdict("fail"),
-"Sleep simulator": this is the TTCN-3 way to create a sleep(2000ms).
-= Timer(1.0)
-running() test
-g running()...")
-s.running():
-timer seen as running. Test failed.")
-not s.running():
-timer not seen as running. Test failed.")
-g read()...")
-Read timer expected accuracy: 50ms
-= 0.05
-Normally, t1 started 1 second ago
-= t1.read()
-abs(1.0 - d) > delta:
-correct read timer: got %f, expected 1s" % d)
-timer accuracy: %fs" % abs(1.0 - d))
-d of testcase reached.")
+    """
+    Basic Timer Management.
+    Run two timers, etc.
+    """
+    def body(self):
+        log("Testerman autotest: timer basic management")
+        
+        # Let's define a timer
+        t = Timer(1.5)
+        
+        # Start and stop.
+        t.start()
+        t.stop()
+        
+        # Restart, timeout
+        t.start()
+        alt([
+            [ t.TIMEOUT,
+                lambda: log("timeout correctly received"),
+                lambda: setverdict("pass"),
+            ]
+        ])
+        
+        # Multiple timers.
+        t1 = Timer(3.0)
+        t2 = Timer(1.0)
+        t1.start()
+        t2.start()
+        alt([
+            [ t2.TIMEOUT,
+                lambda: log("Shortest timeout correctly received"),
+                lambda: t1.stop(),
+                lambda: setverdict("pass"),
+            ],
+            [ t1.TIMEOUT,
+                lambda: log("Sorry, the longuest timeout was received first"),
+                lambda: setverdict("fail"),
+            ]
+        ])
+        
+        # "Sleep simulator": this is the TTCN-3 way to create a sleep(2000ms).
+        s = Timer(1.0)
+        s.start()
+        s.timeout()
+        
+        # running() test
+        
+        log("Checking running()...")
+        if s.running():
+            log("Stopped timer seen as running. Test failed.")
+            setverdict("fail")
+        s.start(1)
+        if not s.running():
+            log("Started timer not seen as running. Test failed.")
+            setverdict("fail")
+        s.stop()
+        
+        log("Checking read()...")
+        # Read timer expected accuracy: 50ms
+        delta = 0.05
+        t1.start(5.0)
+        t2.start(1.0)
+        t2.timeout()
+        # Normally, t1 started 1 second ago
+        d = t1.read()
+        if abs(1.0 - d) > delta:
+            log("Incorrect read timer: got %f, expected 1s" % d)
+            setverdict("fail")
+        log("Read timer accuracy: %fs" % abs(1.0 - d))
+            
+        setverdict("pass")
+        log("End of testcase reached.")
 
 class TC_SIMPLE_CONNECTION(TestCase):
-"""
-This sample demonstrates simple port communications.
-"""
-def body(self):
- autotest: implicit MTC, simple port communications")
-("A description. Overriding the default one.")
-Let's define a PTC
-= self.create()
-Let's connect some ports
-= self.mtc['port01']
-= ptc01['port02']
-nect(p01, p02)
-Let's send a message through port 01 and wait for it on port02
-d("This is a great stuff")
-d("This is really nice")
-p01.RECEIVE("This is really nice"),
-setverdict("pass"),
-p01.RECEIVE("Something else"),
-setverdict("inconc")
-p01.RECEIVE(),
-setverdict("fail")
-Order does matter in case of multiple matched events
-d(11)
-p01.RECEIVE(greater_than(10)),
-setverdict("pass"),
-p01.RECEIVE(greater_than(5)),
-setverdict("fail")
-Port disconnection
-nect(p01, p02)
-d("This is a great stuff")
-= Timer(1.0)
-p02.RECEIVE(),
-log("Unexpected message received on a disconnected port"),
-setverdict("fail"),
-t.stop()
-t.TIMEOUT,
-log("OK, nothing received on a disconnected port"),
-setverdict("pass"),
-Loopback connection
-nect(p01, p01)
-d("Loopback connection")
-connection")
-d of testcase reached.")
+    """
+    This sample demonstrates simple port communications.
+    """
+    def body(self):
+        log("Testerman autotest: implicit MTC, simple port communications")
+        self.set_description("A description. Overriding the default one.")
+        
+        # Let's define a PTC
+        ptc01 = self.create()
+        
+        # Let's connect some ports
+        p01 = self.mtc['port01']
+        p02 = ptc01['port02']
+        connect(p01, p02)
+        
+        # Let's send a message through port 01 and wait for it on port02
+        p01.send("This is a great stuff")
+        p02.receive()
+        
+        p02.send("This is really nice")
+        alt([
+            [ p01.RECEIVE("This is really nice"),
+                lambda: setverdict("pass"),
+            ],
+            [ p01.RECEIVE("Something else"),
+                lambda: setverdict("inconc")
+            ],
+            [ p01.RECEIVE(),
+                lambda: setverdict("fail")
+            ],
+        ])
+
+        # Order does matter in case of multiple matched events
+        p02.send(11)
+        alt([
+            [ p01.RECEIVE(greater_than(10)),
+                lambda: setverdict("pass"),
+            ],
+            [ p01.RECEIVE(greater_than(5)),
+                lambda: setverdict("fail")
+            ],
+        ])
+        
+        # Port disconnection
+        disconnect(p01, p02)
+        p01.send("This is a great stuff")
+        t = Timer(1.0)
+        t.start()
+        alt([
+            [ p02.RECEIVE(),
+                lambda: log("Unexpected message received on a disconnected port"),
+                lambda: setverdict("fail"),
+                lambda: t.stop()
+            ],
+            [ t.TIMEOUT,
+                lambda: log("OK, nothing received on a disconnected port"),
+                lambda: setverdict("pass"),
+            ],
+        ])
+        
+        # Loopback connection
+        connect(p01, p01)
+        p01.send("Loopback connection")
+        p01.receive("Loopback connection")
+        
+        log("End of testcase reached.")
 
 class TC_SIMPLE_1TON(TestCase):
-def body(self):
- autotest: implicit MTC, multiple ptc, one to N connections, no tsi, no ptc behavior, timeout objects")
-Let's create some PTCs
-= self.create()
-= self.create()
-Let's connect some ports: p01 connected to p02 and p03
-= self.mtc['port01']
-= ptc01['port02']
-= ptc02['port03']
-nect(p01, p02)
-nect(p01, p03)
-When sending something through p03, only p01 receives it.
-d("message to p01")
-p02.RECEIVE(),
-log("received an unexpected message on p02"),
-setverdict("fail"),
-stop(),
-p01.RECEIVE("message to p01"),
-setverdict("pass"),
-p01.RECEIVE(),
-log("received an incorrect message on p01"),
-setverdict("fail"),
-stop(),
-When sending something through p01, both p02 and p03 receives it.
+    def body(self):
+        log("Testerman autotest: implicit MTC, multiple ptc, one to N connections, no tsi, no ptc behavior, timeout objects")
+        
+        # Let's create some PTCs
+        ptc01 = self.create()
+        ptc02 = self.create()
+        
+        # Let's connect some ports: p01 connected to p02 and p03
+        p01 = self.mtc['port01']
+        p02 = ptc01['port02']
+        p03 = ptc02['port03']
+        connect(p01, p02)
+        connect(p01, p03)
+        
+        # When sending something through p03, only p01 receives it.
+        p03.send("message to p01")
+        alt([
+            [ p02.RECEIVE(),
+                lambda: log("received an unexpected message on p02"),
+                lambda: setverdict("fail"),
+                lambda: stop(),
+            ],
+            [ p01.RECEIVE("message to p01"),
+                lambda: setverdict("pass"),
+            ],
+            [ p01.RECEIVE(),
+                lambda: log("received an incorrect message on p01"),
+                lambda: setverdict("fail"),
+                lambda: stop(),
+            ],
+        ])
+        
+        # When sending something through p01, both p02 and p03 receives it.
 
-Long version, with precise case to diagnose the problem
-d("message to p02+p03")
-= Timer(5.0)
-p02.RECEIVE("message to p02+p03"),
-alt([
-p02.RECEIVE(),
-log("Multiple messages received on p02"),
-setverdict("fail"),
-p03.RECEIVE("message to p02+p03"),
-setverdict("pass"),
-timer.TIMEOUT,
-log("Nothing received on p03"),
-setverdict("fail"),
-p03.RECEIVE("message to p02+p03"),
-alt([
-p03.RECEIVE(),
-log("Multiple messages received on p03"),
-setverdict("fail"),
-p02.RECEIVE("message to p02+p03"),
-setverdict("pass"),
-timer.TIMEOUT,
-log("Nothing received on p02"),
-setverdict("fail"),
-timer.TIMEOUT,
-log("Nothing received on any port"),
-setverdict("fail"),
-Short version, no timeout watchdog. It worked once, so it should work once more.
-d("message to p02+p03")
-to p02+p03")
-to p02+p03")
-d of testcase reached.")
+        # Long version, with precise case to diagnose the problem       
+        p01.send("message to p02+p03")
+        timer = Timer(5.0)
+        timer.start()
+        alt([
+            [ p02.RECEIVE("message to p02+p03"),
+                lambda: alt([
+                    [ p02.RECEIVE(),
+                        lambda: log("Multiple messages received on p02"),
+                        lambda: setverdict("fail"),
+                    ],
+                    [ p03.RECEIVE("message to p02+p03"),
+                        lambda: setverdict("pass"),
+                    ],
+                    [ timer.TIMEOUT,
+                        lambda: log("Nothing received on p03"),
+                        lambda: setverdict("fail"),
+                    ],
+                ])
+            ],
+            [ p03.RECEIVE("message to p02+p03"),
+                lambda: alt([
+                    [ p03.RECEIVE(),
+                        lambda: log("Multiple messages received on p03"),
+                        lambda: setverdict("fail"),
+                    ],
+                    [ p02.RECEIVE("message to p02+p03"),
+                        lambda: setverdict("pass"),
+                    ],
+                    [ timer.TIMEOUT,
+                        lambda: log("Nothing received on p02"),
+                        lambda: setverdict("fail"),
+                    ],
+                ])
+            ],
+            [ timer.TIMEOUT,
+                lambda: log("Nothing received on any port"),
+                lambda: setverdict("fail"),
+            ],
+        ])
+        timer.stop()
+
+        # Short version, no timeout watchdog. It worked once, so it should work once more.
+        p01.send("message to p02+p03")
+        p02.receive("message to p02+p03")
+        p03.receive("message to p02+p03")
+        
+        log("End of testcase reached.")
 
 class TC_SIMPLE_1TON_SUBSET(TestCase):
-def body(self):
- autotest: implicit MTC, multiple ptc, one to N connections")
-Let's create some PTCs
-= self.create(name = "PTC01")
-= self.create(name = "PTC02")
-= self.create(name = "PTC03")
-Let's connect some ports: p01 connected to p02, p03, p04
-= self.mtc['port']
-= ptc01['port']
-= ptc02['port']
-= ptc03['port']
-nect(p01, p02)
-nect(p01, p03)
-nect(p01, p04)
+    def body(self):
+        log("Testerman autotest: implicit MTC, multiple ptc, one to N connections")
+        
+        # Let's create some PTCs
+        ptc01 = self.create(name = "PTC01")
+        ptc02 = self.create(name = "PTC02")
+        ptc03 = self.create(name = "PTC03")
+        
+        # Let's connect some ports: p01 connected to p02, p03, p04
+        p01 = self.mtc['port']
+        p02 = ptc01['port']
+        p03 = ptc02['port']
+        p04 = ptc03['port']
+        connect(p01, p02)
+        connect(p01, p03)
+        connect(p01, p04)
+    
+        # Sending to a single component: p01 to p03 only
+        p01.send("message to p03", ptc02)
+        timer = Timer(1.0)
+        timer.start()
+        alt([
+            [ p02.RECEIVE(),
+                lambda: log("Received message on p02, failed"),
+                lambda: setverdict("fail"),
+            ],
+            [ p03.RECEIVE("message to p03"),
+                lambda: alt([
+                    [ p03.RECEIVE(),
+                        lambda: log("Multiple messages received on p03"),
+                        lambda: setverdict("fail"),
+                    ],
+                    [ p02.RECEIVE(),
+                        lambda: log("Received message on p02, failed"),
+                        lambda: setverdict("fail"),
+                    ],
+                    [ p04.RECEIVE(),
+                        lambda: log("Received message on p04, failed"),
+                        lambda: setverdict("fail"),
+                    ],
+                    [ timer.TIMEOUT,
+                        lambda: log("Nothing received on other ports - OK"),
+                    ],
+                ])
+            ],
+            [ p04.RECEIVE(),
+                lambda: log("Received message on p04, failed"),
+                lambda: setverdict("fail"),
+            ],
+            [ timer.TIMEOUT,
+                lambda: log("Nothing received on any port"),
+                lambda: setverdict("fail"),
+            ],
+        ])
+        timer.stop()
 
-Sending to a single component: p01 to p03 only
-d("message to p03", ptc02)
-= Timer(1.0)
-p02.RECEIVE(),
-log("Received message on p02, failed"),
-setverdict("fail"),
-p03.RECEIVE("message to p03"),
-alt([
-p03.RECEIVE(),
-log("Multiple messages received on p03"),
-setverdict("fail"),
-p02.RECEIVE(),
-log("Received message on p02, failed"),
-setverdict("fail"),
-p04.RECEIVE(),
-log("Received message on p04, failed"),
-setverdict("fail"),
-timer.TIMEOUT,
-log("Nothing received on other ports - OK"),
-p04.RECEIVE(),
-log("Received message on p04, failed"),
-setverdict("fail"),
-timer.TIMEOUT,
-log("Nothing received on any port"),
-setverdict("fail"),
-When sending something through p01 to ptc01, ptc02, so p04 (on ptc03) does not receive it
+        # When sending something through p01 to ptc01, ptc02, so p04 (on ptc03) does not receive it
 
-d("message to p02+p03", [ ptc01, ptc02 ])
-= Timer(1.0)
-p02.RECEIVE("message to p02+p03"),
-alt([
-p02.RECEIVE(),
-log("Multiple messages received on p02"),
-setverdict("fail"),
-p03.RECEIVE("message to p02+p03"),
-setverdict("pass"),
-p04.RECEIVE(),
-log("Received message on p04, failed"),
-setverdict("fail"),
-timer.TIMEOUT,
-log("Nothing received on p03"),
-setverdict("fail"),
-p03.RECEIVE("message to p02+p03"),
-alt([
-p03.RECEIVE(),
-log("Multiple messages received on p03"),
-setverdict("fail"),
-p02.RECEIVE("message to p02+p03"),
-setverdict("pass"),
-p04.RECEIVE(),
-log("Received message on p04, failed"),
-setverdict("fail"),
-timer.TIMEOUT,
-log("Nothing received on p02"),
-setverdict("fail"),
-p04.RECEIVE(),
-log("Received message on p04, failed"),
-setverdict("fail"),
-timer.TIMEOUT,
-log("Nothing received on any port"),
-setverdict("fail"),
-d of testcase reached.")
+        p01.send("message to p02+p03", [ ptc01, ptc02 ])
+        timer = Timer(1.0)
+        timer.start()
+        alt([
+            [ p02.RECEIVE("message to p02+p03"),
+                lambda: alt([
+                    [ p02.RECEIVE(),
+                        lambda: log("Multiple messages received on p02"),
+                        lambda: setverdict("fail"),
+                    ],
+                    [ p03.RECEIVE("message to p02+p03"),
+                        lambda: setverdict("pass"),
+                    ],
+                    [ p04.RECEIVE(),
+                        lambda: log("Received message on p04, failed"),
+                        lambda: setverdict("fail"),
+                    ],
+                    [ timer.TIMEOUT,
+                        lambda: log("Nothing received on p03"),
+                        lambda: setverdict("fail"),
+                    ],
+                ])
+            ],
+            [ p03.RECEIVE("message to p02+p03"),
+                lambda: alt([
+                    [ p03.RECEIVE(),
+                        lambda: log("Multiple messages received on p03"),
+                        lambda: setverdict("fail"),
+                    ],
+                    [ p02.RECEIVE("message to p02+p03"),
+                        lambda: setverdict("pass"),
+                    ],
+                    [ p04.RECEIVE(),
+                        lambda: log("Received message on p04, failed"),
+                        lambda: setverdict("fail"),
+                    ],
+                    [ timer.TIMEOUT,
+                        lambda: log("Nothing received on p02"),
+                        lambda: setverdict("fail"),
+                    ],
+                ])
+            ],
+            [ p04.RECEIVE(),
+                lambda: log("Received message on p04, failed"),
+                lambda: setverdict("fail"),
+            ],
+            [ timer.TIMEOUT,
+                lambda: log("Nothing received on any port"),
+                lambda: setverdict("fail"),
+            ],
+        ])
+        timer.stop()
+        
+        log("End of testcase reached.")
 
 class BEHAVIOUR_SIMPLE_PTC(Behaviour):
-def body(self):
-is a sample behaviour for TC_SIMPLE_PTC
-Get an aliases referenced to the ports that are assumed
-to be connected
-alternative: p02 = self.ptc['port02']
-= self['port02']
-The usual watchdog
-= Timer(2.0, name = "watchdog")
-p02.RECEIVE("ping"),
-p02.send("pong"),
-t.TIMEOUT,
-log("timeout while waiting for a ping"),
-setverdict("fail")
-log was created from a parallel test component")
-Let's create an articifial delay so that the ptc.done() must wait a little.
-Note: timers are not interruptible with a ptc.stop() or kill().
-= Timer(2.0)
-PTC verdicts are taken into account to determine the final testcase verdict
-Will only be set to pass if not already failed due to the watchdog timeout above
-TC_SIMPLE_PTC(TestCase):
-def body(self):
- autotest: PTC (ping replier)")
-Let's define a PTC
-= self.create(name = "Simple PTC")
-Let's connect some ports
-= self.mtc['port01']
-= ptc01['port02']
-nect(p01, p02)
-Let's start ptc01 with a simple sample behavior.
-Note: it is dangerous to change the test configuration (i.e. the port connections) after starting PTCs.
-Let's send a message through port 01. The Behavior_Sample3 is expected to echo the message, adding a final * to it.
-d("ping")
-g")
+    def body(self):
+        """
+        This is a sample behaviour for TC_SIMPLE_PTC
+        """
+        # Get an aliases referenced to the ports that are assumed
+        # to be connected
+        
+        # alternative: p02 = self.ptc['port02']
+        p02 = self['port02']
+        
+        # The usual watchdog
+        t = Timer(2.0, name = "watchdog")
+        t.start()
+        alt([
+            [ p02.RECEIVE("ping"),
+                lambda: p02.send("pong"),
+            ],
+            [ t.TIMEOUT,
+                lambda: log("timeout while waiting for a ping"),
+                lambda: setverdict("fail")
+            ]
+        ])
+        t.stop()
 
-Let's wait for ptc01 to finish
-e()
+        log("This log was created from a parallel test component")
+        
+        # Let's create an articifial delay so that the ptc.done() must wait a little.
+        # Note: timers are not interruptible with a ptc.stop() or kill().
+        t = Timer(2.0)
+        t.start()
+        t.timeout()
+        
+        # PTC verdicts are taken into account to determine the final testcase verdict
+        # Will only be set to pass if not already failed due to the watchdog timeout above
+        setverdict("pass")
 
-In this testcase, only the PTC behavior verdict can set the testcase verdict to pass. This is what we want to test.
-d of testcase reached.")
+class TC_SIMPLE_PTC(TestCase):
+    def body(self):
+        log("Testerman autotest: PTC (ping replier)")
+        
+        # Let's define a PTC
+        ptc01 = self.create(name = "Simple PTC")
+        
+        # Let's connect some ports
+        p01 = self.mtc['port01']
+        p02 = ptc01['port02']
+        connect(p01, p02)
+        
+        # Let's start ptc01 with a simple sample behavior.
+        # Note: it is dangerous to change the test configuration (i.e. the port connections) after starting PTCs.
+        ptc01.start(BEHAVIOUR_SIMPLE_PTC())
+        
+        # Let's send a message through port 01. The Behavior_Sample3 is expected to echo the message, adding a final * to it.
+        p01.send("ping")
+        
+        p01.receive("pong")
+
+        # Let's wait for ptc01 to finish
+        ptc01.done()
+
+        # In this testcase, only the PTC behavior verdict can set the testcase verdict to pass. This is what we want to test.
+        log("End of testcase reached.")
 
 
 class BEHAVIOUR_ALIVE_NONALIVE(Behaviour):
-"""
-You may also add a description here, but it won't be reflected into execution
-logs (for now).
-Still convenient for self documentation.
-"""
-def body(self):
-= self['port']
+    """
+    You may also add a description here, but it won't be reflected into execution
+    logs (for now).
+    Still convenient for self documentation.
+    """
+    def body(self):
+        p = self['port']
 
-p.RECEIVE("This is a message"), # this is a comment
-stop() # stop the behavior/PTC (no need to put it here, just to show it off)
-p.RECEIVE("This is an almost missed message"),
-setverdict("pass"), # ok, this is the missed message that can be received only on alive components.
-TC_ALIVE_AND_NONALIVE(TestCase):
-def body(self):
- autotest: alive and non-alive component")
-Let's define a non-alive PTC (the default create() mechanism)
-The PTC will be killed automatically once start(behavior()) is over on it.
-A = self.create(name = "ptc01, non alive")
-Now, let's create an alive component
-= self.create(alive = True)
+        alt([
+            [ p.RECEIVE("This is a message"), # this is a comment
+                lambda: stop() # stop the behavior/PTC (no need to put it here, just to show it off)
+            ],
+            [ p.RECEIVE("This is an almost missed message"),
+                lambda: setverdict("pass"), # ok, this is the missed message that can be received only on alive components.
+            ]
+        ])
 
-Let's connect some ports
-= self.mtc['port01']
-= self.mtc['port02']
-= ptcA['port']
-A = ptcNA['port']
-nect(p01, pA)
-nect(p02, pNA)
-Let's start ptc01 with a simple sample behavior.
-Note: it is dangerous to change the test configuration (i.e. the port connections) after starting PTCs.
-A.start(BEHAVIOUR_ALIVE_NONALIVE())
-d("This is a message")
-A.done()
-automatically killed
-ptcNA.alive():
-on alive component not automatically killed")
-A was killed")
-on alive component, when stopped (explicitly or on done()) and then restarted with the same or a new behavior,
-the port queues are unchanged. As a consequence, when restarting your new behavior, you may read
-events that you 'missed' during the component inactivity.
-ONALIVE())
-d("This is a message")
-e()
-not ptcA.alive():
-component automatically killed")
-d("This is an almost missed message")
-ONALIVE())
-ptcA will receive the missed message
-e()
+        
+class TC_ALIVE_AND_NONALIVE(TestCase):
+    def body(self):
+        log("Testerman autotest: alive and non-alive component")
+        
+        # Let's define a non-alive PTC (the default create() mechanism)
+        # The PTC will be killed automatically once start(behavior()) is over on it.
+        ptcNA = self.create(name = "ptc01, non alive")
+        
+        # Now, let's create an alive component
+        ptcA = self.create(alive = True)
 
-The verdict is defined by the synthesis of all PTC verdicts + current testcase verdict (set to 'none' by default)
-d of testcase reached.")
+        # Let's connect some ports
+        p01 = self.mtc['port01']
+        p02 = self.mtc['port02']
+        pA = ptcA['port']
+        pNA = ptcNA['port']
+        connect(p01, pA)
+        connect(p02, pNA)
+        
+        # Let's start ptc01 with a simple sample behavior.
+        # Note: it is dangerous to change the test configuration (i.e. the port connections) after starting PTCs.
+        ptcNA.start(BEHAVIOUR_ALIVE_NONALIVE())
+        p02.send("This is a message")
+        ptcNA.done()
+        # automatically killed
+        if ptcNA.alive():
+            setverdict("fail")
+            log("non alive component not automatically killed")
+            stop()
+        else:
+            log("ptcNA was killed")
+        
 
-remaining PTCs are automatically stop()ed and kill()ed when the TestCase if finished.
+        # on alive component, when stopped (explicitly or on done()) and then restarted with the same or a new behavior,
+        # the port queues are unchanged. As a consequence, when restarting your new behavior, you may read
+        # events that you 'missed' during the component inactivity.
+        ptcA.start(BEHAVIOUR_ALIVE_NONALIVE())
+        p01.send("This is a message")
+        ptcA.done()
+        if not ptcA.alive():
+            setverdict("fail")
+            log("alive component automatically killed")
+            stop()
+        
+        p01.send("This is an almost missed message")
+        
+        ptcA.start(BEHAVIOUR_ALIVE_NONALIVE())
+        # ptcA will receive the missed message
+        ptcA.done()
+
+        # The verdict is defined by the synthesis of all PTC verdicts + current testcase verdict (set to 'none' by default)     
+        log("End of testcase reached.")
+
+        # remaining PTCs are automatically stop()ed and kill()ed when the TestCase if finished.
 
 class TC_VALUE_EXTRACTION(TestCase):
-def body(self):
- autotest: template matching and value extraction")
+    def body(self):
+        log("Testerman autotest: template matching and value extraction")
 
-= self.mtc['port01']
-= self.mtc['port02']
-nect(p01, p02)
-The template match is performed with the new value() complete message extractor function.
-This avoids to incorporate in templates extractors, which are context-dependent.
-d( { 'field1': 'value1', 'field2': 'value2' } )
-p02.RECEIVE({ 'field2': any() }, 'message'),
-log("Received message: " + str(value('message'))),
-log("Received message field: " + value('message')['field1']),
-setverdict("pass"),
-d of testcase reached.")
+        p01 = self.mtc['port01']
+        p02 = self.mtc['port02']
+        connect(p01, p02)
+        
+        # The template match is performed with the new value() complete message extractor function.
+        # This avoids to incorporate in templates extractors, which are context-dependent.
+        p01.send( { 'field1': 'value1', 'field2': 'value2' } )
+        alt([
+            [ p02.RECEIVE({ 'field2': any() }, 'message'),
+                lambda: log("Received message: " + str(value('message'))),
+                lambda: log("Received message field: " + value('message')['field1']),
+                lambda: setverdict("pass"),
+            ],
+        ])
+
+        log("End of testcase reached.")
 
 class TC_VALUE_EXTRACTION_SELECTIVE(TestCase):
-def body(self):
- autotest: template matching and selective value extraction")
+    def body(self):
+        log("Testerman autotest: template matching and selective value extraction")
 
-= self.mtc['port01']
-= self.mtc['port02']
-nect(p01, p02)
-The template match is performed with the new value() complete message extractor function.
-This avoids to incorporate in templates extractors, which are context-dependent.
-d( { 'field1': 'value1', 'field2': 'value2',  'list': [ 1, 2, 3, 4, 5, 6, 7 ], 'number': 10 } )
-p02.RECEIVE({ 'field2': any(), 'list': [ 1, extract(any(), 'sel_val_1'), 3, any_or_none() ], 'number': extract(greater_than(9), 'sel_val_2') }),
-log("Received selected value 1: %s " % value('sel_val_1')),
-log("Received selected value 2: %s " % value('sel_val_2')),
-p02.RECEIVE(),
-setverdict("fail"),
-value('sel_val_1') == 2 and value('sel_val_2') == 10:
-d of testcase reached.")
+        p01 = self.mtc['port01']
+        p02 = self.mtc['port02']
+        connect(p01, p02)
+        
+        # The template match is performed with the new value() complete message extractor function.
+        # This avoids to incorporate in templates extractors, which are context-dependent.
+        p01.send( { 'field1': 'value1', 'field2': 'value2',  'list': [ 1, 2, 3, 4, 5, 6, 7 ], 'number': 10 } )
+        alt([
+            [ p02.RECEIVE({ 'field2': any(), 'list': [ 1, extract(any(), 'sel_val_1'), 3, any_or_none() ], 'number': extract(greater_than(9), 'sel_val_2') }),
+                lambda: log("Received selected value 1: %s " % value('sel_val_1')),
+                lambda: log("Received selected value 2: %s " % value('sel_val_2')),
+            ],
+            [ p02.RECEIVE(),
+                lambda: setverdict("fail"),
+            ],
+        ])
+        
+        if value('sel_val_1') == 2 and value('sel_val_2') == 10:
+            setverdict('pass')
+
+        log("End of testcase reached.")
 
 class TC_CODEC(TestCase):
-def body(self):
- autotest: simple codec management in templates")
+    def body(self):
+        log("Testerman autotest: simple codec management in templates")
 
-= self.mtc['port01']
-= self.mtc['port02']
-nect(p01, p02)
-= { 'string': 'a string', 'unicode': "comment ça va ?", 'list': [1, 2, 3], 'tuple': ('choiceName', 'value') }
-= with_('pickle', template)
+        p01 = self.mtc['port01']
+        p02 = self.mtc['port02']
+        connect(p01, p02)
+        
+        template = { 'string': 'a string', 'unicode': u"comment ça va ?", 'list': [1, 2, 3], 'tuple': ('choiceName', 'value') }
+        
+        template_codec = with_('pickle', template)
 
-TODO: support for a codec anywhere in the struct, on only at start
-= with_('pickle', { 'base64': with_('base64', 'hello'), 'no-encoding': 'yo' })
+        # TODO: support for a codec anywhere in the struct, on only at start
+        template = with_('pickle', { 'base64': with_('base64', 'hello'), 'no-encoding': 'yo' })
 
-d(template)
-p02.RECEIVE(template, 'message'),
-log("Received message: " + str(value('message'))),
-setverdict("pass"),
-p02.RECEIVE(),
-log("Something else received."),
-setverdict("fail"),
-d of testcase reached.")
+        p01.send(template)
+        alt([
+            [ p02.RECEIVE(template, 'message'),
+                lambda: log("Received message: " + str(value('message'))),
+                lambda: setverdict("pass"),
+            ],
+            [ p02.RECEIVE(),
+                lambda: log("Something else received."),
+                lambda: setverdict("fail"),
+            ],
+        ])
+
+        log("End of testcase reached.")
 
 class TC_TEMPLATE_MATCH_GENERAL(TestCase):
-def body(self):
- autotest: template matching, general mechanisms")
+    def body(self):
+        log("Testerman autotest: template matching, general mechanisms")
 
-= self.mtc['port01']
-= self.mtc['port02']
-nect(p01, p02)
-assert_match(message, template):
-= StateManager(False)
-= Timer(1.0)
-d(message)
-p02.RECEIVE(template),
-res.set(True)
-p02.RECEIVE(),
-t.TIMEOUT,
- res.get()
-:
-Unit testing: simple types
-not assert_match('string', None): raise Exception('(all match)')
-not assert_match('string', 'string'): raise Exception('string')
-not assert_match('unicode', 'unicode'): raise Exception('unicode')
-not assert_match(1234, 1234): raise Exception('integer')
-not assert_match(1234.0, 1234.0): raise Exception('float')
-not assert_match(True, True): raise Exception('bool')
-not assert_match(False, False): raise Exception('bool')
-not assert_match(('choiceName', 'value'), ('choiceName', 'value')): raise Exception('couple')
-not assert_match([ 1, 2, 3, 4 ], [ 1, 2, 3, 4 ]): raise Exception('list/0')
-not assert_match([ 1, 2, 3, 4 ], superset()): raise Exception('list/0')
-not assert_match([ 1, 2, 3, 4 ], superset(2)): raise Exception('list/1')
-not assert_match([ 1, 2, 3, 4 ], superset(1, 2)): raise Exception('list/2')
-not assert_match([ 1, 2, 3, 4 ], superset(1, 2, 3, 4)): raise Exception('list/3')
-not assert_match({ 'key1': 'value1' }, { }): raise Exception('dict/0')
-not assert_match({ 'key1': 'value1' }, { 'key1': 'value1' }): raise Exception('dict/1')
-not assert_match({ 'key0': 'value0', 'key1': 'value1' }, { 'key1': 'value1' }): raise Exception('dict/2')
+        p01 = self.mtc['port01']
+        p02 = self.mtc['port02']
+        connect(p01, p02)
+        
+        def assert_match(message, template):
+            res = StateManager(False)
+            t = Timer(1.0)
+            t.start()
+            p01.send(message)
+            alt([
+                [ p02.RECEIVE(template),
+                    lambda: res.set(True)
+                ],
+                [ p02.RECEIVE(),
+                ],
+                [ t.TIMEOUT,
+                ],
+            ])
+            t.stop()
+            return res.get()
+            
+        try:
+            # Unit testing: simple types
+            if not assert_match('string', None): raise Exception('(all match)')
+            if not assert_match('string', 'string'): raise Exception('string')
+            if not assert_match(u'unicode', u'unicode'): raise Exception('unicode')
+            if not assert_match(1234, 1234): raise Exception('integer')
+            if not assert_match(1234.0, 1234.0): raise Exception('float')
+            if not assert_match(True, True): raise Exception('bool')
+            if not assert_match(False, False): raise Exception('bool')
+            if not assert_match(('choiceName', 'value'), ('choiceName', 'value')): raise Exception('couple')
+            if not assert_match([ 1, 2, 3, 4 ], [ 1, 2, 3, 4 ]): raise Exception('list/0')
+            if not assert_match([ 1, 2, 3, 4 ], superset()): raise Exception('list/0')
+            if not assert_match([ 1, 2, 3, 4 ], superset(2)): raise Exception('list/1')
+            if not assert_match([ 1, 2, 3, 4 ], superset(1, 2)): raise Exception('list/2')
+            if not assert_match([ 1, 2, 3, 4 ], superset(1, 2, 3, 4)): raise Exception('list/3')
+            if not assert_match({ 'key1': 'value1' }, { }): raise Exception('dict/0')
+            if not assert_match({ 'key1': 'value1' }, { 'key1': 'value1' }): raise Exception('dict/1')
+            if not assert_match({ 'key0': 'value0', 'key1': 'value1' }, { 'key1': 'value1' }): raise Exception('dict/2')
 
-Nested types
-= { 'string': 'a string', 'unicode': "comment ca va ?", 'list': [1, 2, 3], 'tuple': ('choiceName', 'value') }
-not assert_match(message, message): raise Exception('recursive/0')
-not assert_match(message, { 'list': superset(2) }): raise Exception('recursive/1')
-not assert_match(message, { 'tuple': ('choiceName', 'value') }): raise Exception('recursive/2')
-= ('choiceName', [ { 'key': [ ('choiceName2', { 'key2': 2.0 } ) ] }, { 'key4': [ ('choiceName2', { 'key2': 1.0 } ), ('choiceName3', { 'key2': 1.0 } ), ('choiceName4', { 'key2': 3.0 } ) ] } ])
-not assert_match(message, message): raise Exception('recursive/3')
-not assert_match(message, ('choiceName', superset({ 'key4': superset(('choiceName3', { 'key2': 1.0 }))}))): raise Exception('recursive/4')
+            # Nested types
+            message = { 'string': 'a string', 'unicode': u"comment ca va ?", 'list': [1, 2, 3], 'tuple': ('choiceName', 'value') }
+            if not assert_match(message, message): raise Exception('recursive/0')
+            if not assert_match(message, { 'list': superset(2) }): raise Exception('recursive/1')
+            if not assert_match(message, { 'tuple': ('choiceName', 'value') }): raise Exception('recursive/2')
+            
+            message = ('choiceName', [ { 'key': [ ('choiceName2', { 'key2': 2.0 } ) ] }, { 'key4': [ ('choiceName2', { 'key2': 1.0 } ), ('choiceName3', { 'key2': 1.0 } ), ('choiceName4', { 'key2': 3.0 } ) ] } ])
+            if not assert_match(message, message): raise Exception('recursive/3')
+            if not assert_match(message, ('choiceName', superset({ 'key4': superset(('choiceName3', { 'key2': 1.0 }))}))): raise Exception('recursive/4')
+    
+            setverdict('pass')
+        except Exception as e:
+            log("Unable to complete test case: matching error for %s" % str(e))
+            setverdict('fail')
 
-Exception as e:
-able to complete test case: matching error for %s" % str(e))
-d of testcase reached.")
+        log("End of testcase reached.")
 
 class TC_TEMPLATE_MATCH_LIST(TestCase):
-def body(self):
- autotest: template matching, list")
+    def body(self):
+        log("Testerman autotest: template matching, list")
 
-= self.mtc['port01']
-= self.mtc['port02']
-nect(p01, p02)
-assert_match(message, template):
-= StateManager(False)
-= Timer(1.0)
-d(message)
-p02.RECEIVE(template),
-res.set(True)
-p02.RECEIVE(),
-t.TIMEOUT,
- res.get()
-:
-Unit testing: simple types
-not assert_match([], None): raise Exception('(none/0)')
-not assert_match([], any_or_none()): raise Exception('(any_or_none/0)')
-we should have a mismatch here: any() requires at least one element in list
-assert_match([], any()): raise Exception('(any/0)')
-not assert_match([1], None): raise Exception('(none/1)')
-not assert_match([1], any_or_none()): raise Exception('(any_or_none/1)')
-not assert_match([1], any()): raise Exception('(any/1)')
+        p01 = self.mtc['port01']
+        p02 = self.mtc['port02']
+        connect(p01, p02)
+        
+        def assert_match(message, template):
+            res = StateManager(False)
+            t = Timer(1.0)
+            t.start()
+            p01.send(message)
+            alt([
+                [ p02.RECEIVE(template),
+                    lambda: res.set(True)
+                ],
+                [ p02.RECEIVE(),
+                ],
+                [ t.TIMEOUT,
+                ],
+            ])
+            t.stop()
+            return res.get()
+            
+        try:
+            # Unit testing: simple types
+            if not assert_match([], None): raise Exception('(none/0)')
+            if not assert_match([], any_or_none()): raise Exception('(any_or_none/0)')
+            # we should have a mismatch here: any() requires at least one element in list
+            if assert_match([], any()): raise Exception('(any/0)')
+            if not assert_match([1], None): raise Exception('(none/1)')
+            if not assert_match([1], any_or_none()): raise Exception('(any_or_none/1)')
+            if not assert_match([1], any()): raise Exception('(any/1)')
 
-not assert_match([1, 2], [1, 2]): raise Exception('(ordered/1)')
-order matters
-assert_match([1, 2], [2, 1]): raise Exception('(ordered/2)')
-wildcards
-not assert_match([1, 2, 3], [1, any(), 3]): raise Exception('(wildcard/1)')
-not assert_match([1, 2, 3], [1, any_or_none(), 3]): raise Exception('(wildcard/2)')
-still verifying order
-assert_match([1, 2, 3], [3, any(), 2]): raise Exception('(wildcard/3)')
-wildcards *
-not assert_match([1, 2, 3], [any_or_none(), 3]): raise Exception('(wildcard/4)')
-assert_match([1, 2, 3], [any(), 3]): raise Exception('(wildcard/5)')
-not assert_match([1, 2, 3], [1, 2, any_or_none()]): raise Exception('(wildcard/6)')
-not assert_match([1, 2, 3], [any_or_none()]): raise Exception('(wildcard/7)')
-not assert_match([1, 2, 3, 4], [1, any_or_none(), 4]): raise Exception('(wildcard/8)')
-not assert_match([1, 3], [1, any_or_none(), 3]): raise Exception('(wildcard/10)')
-not assert_match([1, 2, 3, 4, 5, 6, 7], [1, any_or_none(), 3, 4, any(), 6, 7]): raise Exception('(wildcard/9)')
-not assert_match([1, 2, 3, 4, 5, 6, 7], [1, any_or_none(), 3, 4, any_or_none(), 7]): raise Exception('(wildcard/9)')
-not assert_match([1, 2, 3, 4, 5, 6, 7], [1, any_or_none(), 3, 4, 5, 6, any_or_none(), 7]): raise Exception('(wildcard/9)')
-not assert_match([1, 2, 3, 4, 5, 6, 7], [any_or_none(), any_or_none(), 7]): raise Exception('(wildcard/9)')
-not assert_match([1, 2, 3, 4, 5, 6, 7], [any_or_none(), 5, any_or_none()]): raise Exception('(wildcard/9)')
-not assert_match([1, 2, 3, 4, 5, 6, 7], [1, any_or_none(), any_or_none()]): raise Exception('(wildcard/9)')
-not assert_match([1, 2, 3, 4, 5, 6, 7], [any_or_none(), any_or_none()]): raise Exception('(wildcard/9)')
-not assert_match([1, 2, 3, 4, 5, 6, 7], [any_or_none(), 1, any_or_none()]): raise Exception('(wildcard/9)')
-assert_match([1, 2, 3, 4, 5, 6, 7], [1, any_or_none(), 1, any_or_none()]): raise Exception('(wildcard/9)')
+            if not assert_match([1, 2], [1, 2]): raise Exception('(ordered/1)')
+            # order matters
+            if assert_match([1, 2], [2, 1]): raise Exception('(ordered/2)')
+            # wildcards
+            if not assert_match([1, 2, 3], [1, any(), 3]): raise Exception('(wildcard/1)')
+            if not assert_match([1, 2, 3], [1, any_or_none(), 3]): raise Exception('(wildcard/2)')
+            # still verifying order
+            if assert_match([1, 2, 3], [3, any(), 2]): raise Exception('(wildcard/3)')
+            # wildcards *
+            if not assert_match([1, 2, 3], [any_or_none(), 3]): raise Exception('(wildcard/4)')
+            if assert_match([1, 2, 3], [any(), 3]): raise Exception('(wildcard/5)')
+            if not assert_match([1, 2, 3], [1, 2, any_or_none()]): raise Exception('(wildcard/6)')
+            if not assert_match([1, 2, 3], [any_or_none()]): raise Exception('(wildcard/7)')
+            if not assert_match([1, 2, 3, 4], [1, any_or_none(), 4]): raise Exception('(wildcard/8)')
+            if not assert_match([1, 3], [1, any_or_none(), 3]): raise Exception('(wildcard/10)')
+            if not assert_match([1, 2, 3, 4, 5, 6, 7], [1, any_or_none(), 3, 4, any(), 6, 7]): raise Exception('(wildcard/9)')
+            if not assert_match([1, 2, 3, 4, 5, 6, 7], [1, any_or_none(), 3, 4, any_or_none(), 7]): raise Exception('(wildcard/9)')
+            if not assert_match([1, 2, 3, 4, 5, 6, 7], [1, any_or_none(), 3, 4, 5, 6, any_or_none(), 7]): raise Exception('(wildcard/9)')
+            if not assert_match([1, 2, 3, 4, 5, 6, 7], [any_or_none(), any_or_none(), 7]): raise Exception('(wildcard/9)')
+            if not assert_match([1, 2, 3, 4, 5, 6, 7], [any_or_none(), 5, any_or_none()]): raise Exception('(wildcard/9)')
+            if not assert_match([1, 2, 3, 4, 5, 6, 7], [1, any_or_none(), any_or_none()]): raise Exception('(wildcard/9)')
+            if not assert_match([1, 2, 3, 4, 5, 6, 7], [any_or_none(), any_or_none()]): raise Exception('(wildcard/9)')
+            if not assert_match([1, 2, 3, 4, 5, 6, 7], [any_or_none(), 1, any_or_none()]): raise Exception('(wildcard/9)')
+            if assert_match([1, 2, 3, 4, 5, 6, 7], [1, any_or_none(), 1, any_or_none()]): raise Exception('(wildcard/9)')
 
-Exception as e:
-able to complete test case: matching error for %s" % str(e))
-TC_TEMPLATE_WILDCARDS_CONTAINS(TestCase):
-def body(self):
- autotest: contains() wildcard, including nested conditions")
-= self.mtc['port1']
-= self.mtc['port2']
-nect(p01, p02)
-t1 = { 'name': 'element1', 'value': 123 }
-t2 = { 'name': 'element2', 'value': 434 }
-t3 = { 'name': 'element3', 'value': 123 }
-t4 = { 'name': 'element3', 'value': 1000 }
+            setverdict('pass')
+        except Exception as e:
+            log("Unable to complete test case: matching error for %s" % str(e))
+            setverdict('fail')
 
-Basic matching
-d([ element1, element2, element3 ])
-p02.RECEIVE(contains( element3 )),
-log("basic matching OK"),
-p02.RECEIVE(),
-setverdict('fail'),
-Basic mistmatching
-d([ element1, element2, element3 ])
-p02.RECEIVE(contains( element4 )),
-setverdict('fail'),
-p02.RECEIVE(),
-log("basic mismatching OK"),
-Netsted conditions, matching
-d([ element1, element2, element3, element4 ])
-p02.RECEIVE(contains( { 'value': greater_than(500) } )),
-log("nested conditions matching OK"),
-p02.RECEIVE(),
-setverdict('fail'),
-Neted conditions, mismatching
-d([ element1, element2, element3, element4 ])
-p02.RECEIVE(contains( { 'value': greater_than(1500) } )),
-setverdict('fail'),
-p02.RECEIVE(),
-log("nested conditions mismatching OK"),
-d of testcase reached.")
+class TC_TEMPLATE_WILDCARDS_CONTAINS(TestCase):
+    def body(self):
+        log("Testerman autotest: contains() wildcard, including nested conditions")
+        
+        p01 = self.mtc['port1']
+        p02 = self.mtc['port2']
+        
+        connect(p01, p02)
+        
+        element1 = { 'name': 'element1', 'value': 123 }
+        element2 = { 'name': 'element2', 'value': 434 }
+        element3 = { 'name': 'element3', 'value': 123 }
+        element4 = { 'name': 'element3', 'value': 1000 }
+
+        # Basic matching
+        p01.send([ element1, element2, element3 ])
+        alt([
+            [ p02.RECEIVE(contains( element3 )),
+                lambda: log("basic matching OK"),
+            ],
+            [ p02.RECEIVE(),
+                lambda: setverdict('fail'),
+            ],
+        ])
+
+        # Basic mistmatching
+        p01.send([ element1, element2, element3 ])
+        alt([
+            [ p02.RECEIVE(contains( element4 )),
+                lambda: setverdict('fail'),
+            ],
+            [ p02.RECEIVE(),
+                lambda: log("basic mismatching OK"),
+            ],
+        ])
+
+        # Netsted conditions, matching
+        p01.send([ element1, element2, element3, element4 ])
+        alt([
+            [ p02.RECEIVE(contains( { 'value': greater_than(500) } )),
+                lambda: log("nested conditions matching OK"),
+            ],
+            [ p02.RECEIVE(),
+                lambda: setverdict('fail'),
+            ],
+        ])
+
+        # Neted conditions, mismatching
+        p01.send([ element1, element2, element3, element4 ])
+        alt([
+            [ p02.RECEIVE(contains( { 'value': greater_than(1500) } )),
+                lambda: setverdict('fail'),
+            ],
+            [ p02.RECEIVE(),
+                lambda: log("nested conditions mismatching OK"),
+            ],
+        ])
+
+        setverdict('pass')
+        log("End of testcase reached.")
 
 class TC_TEMPLATE_WILDCARDS_LENGTH(TestCase):
-"""
-Typical length() usages, i.e. including sub-scalar conditions.
-"""
-def body(self):
- autotest: length() wildcard, including nested conditions")
-= self.mtc['port1']
-= self.mtc['port2']
-nect(p01, p02)
-Length Equality: matching
-d([ 1, 2, 3, 4 ])
-p02.RECEIVE(length(4)),
-log("basic matching OK"),
-p02.RECEIVE(),
-setverdict('fail'),
-Length Equality: mismatching
-d([ 1, 2, 3, 4 ])
-p02.RECEIVE(length(3)),
-setverdict('fail'),
-p02.RECEIVE(),
-log("basic mismatching OK"),
-Length greater than: matching
-d([ 1, 2, 3, 4 ])
-p02.RECEIVE(length(greater_than(3))),
-log("greater than matching OK"),
-p02.RECEIVE(),
-setverdict('fail'),
-Length greater than: mismatching
-d([ 1, 2, 3, 4 ])
-p02.RECEIVE(length(greater_than(5))),
-setverdict('fail'),
-p02.RECEIVE(),
-log("greater than mismatching OK"),
-Length lower than: matching
-d([ 1, 2, 3, 4 ])
-p02.RECEIVE(length(lower_than(10))),
-log("lower than matching OK"),
-p02.RECEIVE(),
-setverdict('fail'),
-Length lower than: mismatching
-d([ 1, 2, 3, 4 ])
-p02.RECEIVE(length(lower_than(3))),
-setverdict('fail'),
-p02.RECEIVE(),
-log("lower than mismatching OK"),
-Length between: matching
-d([ 1, 2, 3, 4 ])
-p02.RECEIVE(length(between(3, 6))),
-log("between matching OK"),
-p02.RECEIVE(),
-setverdict('fail'),
-Length between: mismatching
-d([ 1, 2, 3, 4 ])
-p02.RECEIVE(length(between(1, 3))),
-setverdict('fail'),
-p02.RECEIVE(),
-log("between mismatching OK"),
-d of testcase reached.")
+    """
+    Typical length() usages, i.e. including sub-scalar conditions.
+    """
+    def body(self):
+        log("Testerman autotest: length() wildcard, including nested conditions")
+        
+        p01 = self.mtc['port1']
+        p02 = self.mtc['port2']
+        
+        connect(p01, p02)
+        
+        # Length Equality: matching
+        p01.send([ 1, 2, 3, 4 ])
+        alt([
+            [ p02.RECEIVE(length(4)),
+                lambda: log("basic matching OK"),
+            ],
+            [ p02.RECEIVE(),
+                lambda: setverdict('fail'),
+            ],
+        ])
+
+        # Length Equality: mismatching
+        p01.send([ 1, 2, 3, 4 ])
+        alt([
+            [ p02.RECEIVE(length(3)),
+                lambda: setverdict('fail'),
+            ],
+            [ p02.RECEIVE(),
+                lambda: log("basic mismatching OK"),
+            ],
+        ])
+
+        # Length greater than: matching
+        p01.send([ 1, 2, 3, 4 ])
+        alt([
+            [ p02.RECEIVE(length(greater_than(3))),
+                lambda: log("greater than matching OK"),
+            ],
+            [ p02.RECEIVE(),
+                lambda: setverdict('fail'),
+            ],
+        ])
+
+        # Length greater than: mismatching
+        p01.send([ 1, 2, 3, 4 ])
+        alt([
+            [ p02.RECEIVE(length(greater_than(5))),
+                lambda: setverdict('fail'),
+            ],
+            [ p02.RECEIVE(),
+                lambda: log("greater than mismatching OK"),
+            ],
+        ])
+
+        # Length lower than: matching
+        p01.send([ 1, 2, 3, 4 ])
+        alt([
+            [ p02.RECEIVE(length(lower_than(10))),
+                lambda: log("lower than matching OK"),
+            ],
+            [ p02.RECEIVE(),
+                lambda: setverdict('fail'),
+            ],
+        ])
+
+        # Length lower than: mismatching
+        p01.send([ 1, 2, 3, 4 ])
+        alt([
+            [ p02.RECEIVE(length(lower_than(3))),
+                lambda: setverdict('fail'),
+            ],
+            [ p02.RECEIVE(),
+                lambda: log("lower than mismatching OK"),
+            ],
+        ])
+
+        # Length between: matching
+        p01.send([ 1, 2, 3, 4 ])
+        alt([
+            [ p02.RECEIVE(length(between(3, 6))),
+                lambda: log("between matching OK"),
+            ],
+            [ p02.RECEIVE(),
+                lambda: setverdict('fail'),
+            ],
+        ])
+
+        # Length between: mismatching
+        p01.send([ 1, 2, 3, 4 ])
+        alt([
+            [ p02.RECEIVE(length(between(1, 3))),
+                lambda: setverdict('fail'),
+            ],
+            [ p02.RECEIVE(),
+                lambda: log("between mismatching OK"),
+            ],
+        ])
+        setverdict('pass')
+        log("End of testcase reached.")
 
 class TC_TEMPLATE_WILDCARDS_NOT(TestCase):
-"""
-Several not_() usages.
-"""
-def body(self):
- autotest: not_() wildcard, with nested conditions")
-= self.mtc['port1']
-= self.mtc['port2']
-nect(p01, p02)
-Basic not matching
-d(10)
-p02.RECEIVE(not_(9)),
-log("not matching OK"),
-p02.RECEIVE(),
-setverdict('fail'),
-Basic not mistmatching
-d(10)
-p02.RECEIVE(not_(10)),
-setverdict('fail'),
-p02.RECEIVE(),
-log("not mismatching OK"),
-length negation: matching
-d([ 1, 2, 3, 4 ])
-p02.RECEIVE(not_(length(between(1, 3)))),
-log("between matching OK"),
-p02.RECEIVE(),
-setverdict('fail'),
-length negation: mismatching
-d([ 1, 2, 3, 4 ])
-p02.RECEIVE(not_(length(between(1, 10)))),
-setverdict('fail'),
-p02.RECEIVE(),
-log("between mismatching OK"),
-d of testcase reached.")
+    """
+    Several not_() usages.
+    """
+    def body(self):
+        log("Testerman autotest: not_() wildcard, with nested conditions")
+        
+        p01 = self.mtc['port1']
+        p02 = self.mtc['port2']
+        
+        connect(p01, p02)
+        
+        # Basic not matching
+        p01.send(10)
+        alt([
+            [ p02.RECEIVE(not_(9)),
+                lambda: log("not matching OK"),
+            ],
+            [ p02.RECEIVE(),
+                lambda: setverdict('fail'),
+            ],
+        ])
+        
+        # Basic not mistmatching
+        p01.send(10)
+        alt([
+            [ p02.RECEIVE(not_(10)),
+                lambda: setverdict('fail'),
+            ],
+            [ p02.RECEIVE(),
+                lambda: log("not mismatching OK"),
+            ],
+        ])
+
+        # length negation: matching
+        p01.send([ 1, 2, 3, 4 ])
+        alt([
+            [ p02.RECEIVE(not_(length(between(1, 3)))),
+                lambda: log("between matching OK"),
+            ],
+            [ p02.RECEIVE(),
+                lambda: setverdict('fail'),
+            ],
+        ])
+
+        # length negation: mismatching
+        p01.send([ 1, 2, 3, 4 ])
+        alt([
+            [ p02.RECEIVE(not_(length(between(1, 10)))),
+                lambda: setverdict('fail'),
+            ],
+            [ p02.RECEIVE(),
+                lambda: log("between mismatching OK"),
+            ],
+        ])
+
+        setverdict('pass')
+        log("End of testcase reached.")
 
 class TC_TEMPLATE_WILDCARDS_OMIT(TestCase):
-"""
-Basic omit() verification
-"""
-def body(self):
- autotest: omit() wildcard")
-= self.mtc['port1']
-= self.mtc['port2']
-nect(p01, p02)
-Basic not matching
-d({ 'f1': 'value1', 'f2': 'value2' })
-p02.RECEIVE({ 'f1': 'value1', 'f3': omit() }),
-log("omit matching OK"),
-p02.RECEIVE(),
-setverdict('fail'),
-Basic not mistmatching
-d({ 'f1': 'value1', 'f2': 'value2' })
-p02.RECEIVE({ 'f1': 'value1', 'f2': omit() }),
-setverdict('fail'),
-p02.RECEIVE(),
-log("omit mismatching OK"),
-TC_TEMPLATE_WILDCARDS_VALUE(TestCase):
-"""
-Verifies that we can send the same template containing
-between/lower_than/greater_than in both receiving and sending.
-between() enables random values generation.
-"""
-def body(self):
-g basic condition valuation tests...")
-= self.mtc['port1']
-= self.mtc['port2']
-nect(p01, p02)
-= { 'between': between(0, 10), 'greater': greater_than(4), 'lower': lower_than(5) }
-= Timer(name = "watchdog", duration = 1.0)
-d(mw_template)
-p02.RECEIVE(mw_template),
-setverdict('pass'),
-p02.RECEIVE(),
-setverdict('fail'),
-t.TIMEOUT,
-setverdict('fail'),
-TC_UNICODE(TestCase):
-"""
-Verifies that we can send unicode strings (and log them correctly).
-"""
-def body(self):
-g unicode support in ATS...")
-= self.mtc['port1']
-= self.mtc['port2']
-nect(p01, p02)
-t1 = { 'name': 'élément', 'value': 123 }
+    """
+    Basic omit() verification
+    """
+    def body(self):
+        log("Testerman autotest: omit() wildcard")
+        
+        p01 = self.mtc['port1']
+        p02 = self.mtc['port2']
+        
+        connect(p01, p02)
+        
+        # Basic not matching
+        p01.send({ 'f1': 'value1', 'f2': 'value2' })
+        alt([
+            [ p02.RECEIVE({ 'f1': 'value1', 'f3': omit() }),
+                lambda: log("omit matching OK"),
+            ],
+            [ p02.RECEIVE(),
+                lambda: setverdict('fail'),
+            ],
+        ])
+        
+        # Basic not mistmatching
+        p01.send({ 'f1': 'value1', 'f2': 'value2' })
+        alt([
+            [ p02.RECEIVE({ 'f1': 'value1', 'f2': omit() }),
+                lambda: setverdict('fail'),
+            ],
+            [ p02.RECEIVE(),
+                lambda: log("omit mismatching OK"),
+            ],
+        ])
+        setverdict('pass')
 
-log: sending élément")
+class TC_TEMPLATE_WILDCARDS_VALUE(TestCase):
+    """
+    Verifies that we can send the same template containing
+    between/lower_than/greater_than in both receiving and sending.
+    between() enables random values generation.
+    """
+    def body(self):
+        log("Starting basic condition valuation tests...")
+        p01 = self.mtc['port1']
+        p02 = self.mtc['port2']
+        connect(p01, p02)
+        
+        mw_template = { 'between': between(0, 10), 'greater': greater_than(4), 'lower': lower_than(5) }
+        t = Timer(name = "watchdog", duration = 1.0)
+        t.start()
+        p01.send(mw_template)
+        alt([
+            [ p02.RECEIVE(mw_template),
+                lambda: setverdict('pass'),
+            ],
+            [ p02.RECEIVE(),
+                lambda: setverdict('fail'),
+            ],
+            [ t.TIMEOUT,
+                lambda: setverdict('fail'),
+            ],
+        ])
 
-d(element1)
-p02.RECEIVE(element1),
-p02.RECEIVE(None),
-setverdict('fail'),
-stop()
-d of testcase reached.")
+class TC_UNICODE(TestCase):
+    """
+    Verifies that we can send unicode strings (and log them correctly).
+    """
+    def body(self):
+        log("Starting unicode support in ATS...")
+        
+        p01 = self.mtc['port1']
+        p02 = self.mtc['port2']
+        
+        connect(p01, p02)
+        
+        element1 = { 'name': u'élément', 'value': 123 }
+
+        log(u"User log: sending élément")
+
+        p01.send(element1)
+        alt([
+            [ p02.RECEIVE(element1),
+            ],
+            [ p02.RECEIVE(None),
+                lambda: setverdict('fail'),
+                lambda: stop()
+            ],
+        ])
+        setverdict('pass')
+
+        log("End of testcase reached.")
 
 class TC_UNICODE_SESSION_PARAMETERS(TestCase):
-"""
-Verifies that the user can set unicode parameters in session parameters.
-"""
-def body(self):
-g unicode support from Session...")
-= self.mtc['port1']
-= self.mtc['port2']
-nect(p01, p02)
-log: sending %s" % PX_UNICODE_STRING)
-t1 = { 'name': PX_UNICODE_STRING }
+    """
+    Verifies that the user can set unicode parameters in session parameters.
+    """
+    def body(self):
+        log("Starting unicode support from Session...")
+        
+        p01 = self.mtc['port1']
+        p02 = self.mtc['port2']
+        
+        connect(p01, p02)
+        
+        log("User log: sending %s" % PX_UNICODE_STRING)
+        
+        element1 = { 'name': PX_UNICODE_STRING }
 
-Complete matching
-d(element1)
-p02.RECEIVE({ 'name': 'ça marche' }),
-p02.RECEIVE(None),
-setverdict('fail'),
-stop()
-d of testcase reached.")
+        # Complete matching
+        p01.send(element1)
+        alt([
+            [ p02.RECEIVE({ 'name': u'ça marche' }),
+            ],
+            [ p02.RECEIVE(None),
+                lambda: setverdict('fail'),
+                lambda: stop()
+            ],
+        ])
+        setverdict('pass')
+
+        log("End of testcase reached.")
 
 class TC_BINARY_LOGGING(TestCase):
-"""
-Verifies that we can send binary payload - should
-not lead to an exception when generating associated logs.
-"""
-def body(self):
-= self.mtc['port1']
-= self.mtc['port2']
-nect(p01, p02)
-t1 = { 'binary-value': '\x12\xff\x00' }
-ding some binarany data: %s" % element1)
+    """
+    Verifies that we can send binary payload - should
+    not lead to an exception when generating associated logs.
+    """
+    def body(self):
+        p01 = self.mtc['port1']
+        p02 = self.mtc['port2']
+        
+        connect(p01, p02)
+        
+        element1 = { 'binary-value': b'\x12\xff\x00' }  # bytes, not str (Python 3)
+        
+        log("Sending some binarany data: %s" % element1)
 
-d(element1)
-p02.RECEIVE({ 'binary-value': octetstring('12ff00')}),
-p02.RECEIVE(),
-setverdict('fail'),
-stop()
-d of testcase reached.")
+        p01.send(element1)
+        alt([
+            [ p02.RECEIVE({ 'binary-value': octetstring('12ff00')}),
+            ],
+            [ p02.RECEIVE(),
+                lambda: setverdict('fail'),
+                lambda: stop()
+            ],
+        ])
+        setverdict('pass')
+
+        log("End of testcase reached.")
 
 class BEHAVIOUR_LOOP(Behaviour):
-"""
-A looping behaviour, used to test stop(), kill() ptc methods.
-"""
-def body(self):
-trol = self['control']
-control.RECEIVE(),
-log('Received an event on control port. Gracefully stopping...')
-TC_STOP_PTC_DONE_EVENT(TestCase):
-"""
-Verifies that a running PTC, when stopped, emits a DONE event.
-"""
-def body(self):
-= self.create('Looping ptc')
-trol = ptc['control']
-nect(control, control)
-Graceful stop
-trol.send("It's time to stop")
-= Timer(1.0)
-ptc.DONE,
-log("PTC gracefully stopped, signal received.")
-t.TIMEOUT,
-log("PTC not stopped as expected (no signal received)"),
-setverdict("fail"),
-stop(),
-Verdict from PTC
-TC_STOP_PTC_DONE(TestCase):
-"""
-Verifies that a ptc.done() operation works correctly.
-Blocks if not...
-"""
-def body(self):
-= self.create('Looping ptc')
-trol = ptc['control']
-nect(control, control)
-Graceful stop
-trol.send("It's time to stop")
-e()
-Verdict from PTC
+    """
+    A looping behaviour, used to test stop(), kill() ptc methods.
+    """
+    def body(self):
+        control = self['control']
+        alt([
+            [ control.RECEIVE(),
+                lambda: log('Received an event on control port. Gracefully stopping...')
+            ]
+        ])
+        setverdict('pass')
+
+class TC_STOP_PTC_DONE_EVENT(TestCase):
+    """
+    Verifies that a running PTC, when stopped, emits a DONE event.
+    """
+    def body(self):
+        ptc = self.create('Looping ptc')
+        control = ptc['control']
+        connect(control, control)
+        ptc.start(BEHAVIOUR_LOOP())
+        
+        # Graceful stop
+        control.send("It's time to stop")
+        t = Timer(1.0)
+        t.start()
+        alt([
+            [ ptc.DONE,
+                lambda: log("PTC gracefully stopped, signal received.")
+            ],  
+            [ t.TIMEOUT,
+                lambda: log("PTC not stopped as expected (no signal received)"),
+                lambda: setverdict("fail"),
+                lambda: stop(),
+            ]
+        ])
+        t.stop()
+        # Verdict from PTC
+        
+class TC_STOP_PTC_DONE(TestCase):
+    """
+    Verifies that a ptc.done() operation works correctly.
+    Blocks if not...
+    """
+    def body(self):
+        ptc = self.create('Looping ptc')
+        control = ptc['control']
+        connect(control, control)
+        ptc.start(BEHAVIOUR_LOOP())
+        
+        # Graceful stop
+        control.send("It's time to stop")
+        ptc.done()
+        # Verdict from PTC
 
 class TC_STOP_PTC_STOP(TestCase):
-"""
-Verifies that a running PTC with an infinite alt can be stopped from outside (explicit ptc.stop())
-"""
-def body(self):
-= self.create('Looping ptc')
-trol = ptc['control']
-nect(control, control)
-e()
-Normally we get the Verdict from PTC - the last known verdict,
-which is probably none when stopping a PTC from outside (but not necessarely)
-TC_STOP_PTC_STOP_TESTCASE(TestCase):
-"""
-Verifies that a running PTC with an infinite alt can be stopped when stopping the testcase (implicit stop)
+    """
+    Verifies that a running PTC with an infinite alt can be stopped from outside (explicit ptc.stop())
+    """
+    def body(self):
+        ptc = self.create('Looping ptc')
+        control = ptc['control']
+        connect(control, control)
+        ptc.start(BEHAVIOUR_LOOP())
+    
+        ptc.stop()
+        
+        ptc.done()
+        # Normally we get the Verdict from PTC - the last known verdict,
+        # which is probably none when stopping a PTC from outside (but not necessarely)
+        setverdict('pass')
 
-Note that this testcase is either pass, or never returns. So no "fail" is possible for it.
-"""
-def body(self):
-= self.create('Looping ptc')
-trol = ptc['control']
-nect(control, control)
-We don't wait for the ptc completion. We stop the testcase.
-TC_KILL_PTC_KILLED_EVENT(TestCase):
-"""
-Verifies that a running PTC, when stopped, emits a KILLED event.
-"""
-def body(self):
-= self.create('Looping ptc')
-trol = ptc['control']
-nect(control, control)
-Graceful stop
-= Timer(1.0)
-ptc.KILLED,
-log("PTC killed, signal received.")
-t.TIMEOUT,
-log("PTC not stopped as expected (no signal received)"),
-setverdict("fail"),
-stop(),
-TC_KILL_PTC_DONE_EVENT(TestCase):
-"""
-Verifies that a running PTC, when stopped, emits a DONE event.
-"""
-def body(self):
-= self.create('Looping ptc')
-trol = ptc['control']
-nect(control, control)
-Graceful stop
-= Timer(1.0)
-ptc.DONE,
-log("PTC killed, done signal received.")
-t.TIMEOUT,
-log("PTC not killed as expected (no signal received)"),
-setverdict("fail"),
-stop(),
-TC_KILL_PTC_DONE(TestCase):
-"""
-Verifies that a ptc.done() operation works correctly after a kill() op.
-This test is actually useless: TC_KILL_PTC_DONE_EVENT tests it, too.
-"""
-def body(self):
-= self.create('Looping ptc')
-trol = ptc['control']
-nect(control, control)
-e()
-TC_ACTION(TestCase):
-"""
-Verifies that calling action() with timeout works.
-"""
-def body(self):
-= Timer(7.0)
-("If you see me, click me", timeout = 5.0)
- = t.read()
-= 0.200 # 200ms of tolerance
-duration > (5.0 + delta):
-long to perform action (implictly or not)")
-TC_ACTIVATE(TestCase):
-"""
-Verifies the activate/deactivate on default altsteps.
-"""
-def body(self):
-= self.mtc['port']
-= Timer(name = "default", duration = 0.5)
-= Timer(name = "watchdog", duration = 1.0)
-altstep_timer():
- [
-defaultTimer.TIMEOUT,
-setverdict('pass')
-port.RECEIVE(),
-log("oops, received something on an idle port"),
-setverdict('fail'),
-stop(),
-t.TIMEOUT,
-log("The watchdog timer expired; the default one should have expired before it"),
-setverdict('fail'),
-stop(),
-TC_DEACTIVATE(TestCase):
-"""
-Verifies the activate/deactivate on default altsteps.
-"""
-def body(self):
-= self.mtc['port']
-= Timer(name = "default", duration = 0.5)
-= Timer(name = "watchdog", duration = 1.0)
-altstep_timer():
- [
-defaultTimer.TIMEOUT,
-setverdict('fail')
-Has been tested OK (normally)
-= activate(altstep_timer())
-Now, deactivate it
-port.RECEIVE(),
-log("oops, received something on an idle port"),
-setverdict('fail'),
-stop(),
-t.TIMEOUT,
-log("The watchdog timer expired, not hidden by the default altstep"),
-setverdict('pass'),
-TC_ALL_COMPONENT_DONE_EVENT(TestCase):
-"""
-Verifies that 'all component.done' Testerman implementation basically works (in a alt)
-"""
-def body(self):
-trol = self.mtc['control']
-b = 5
-Creates N PTCs whose control port is connected to the main control
-g and starting all PTCs...")
-i in range(nb):
-= self.create('tc %s' % i)
-nect(control, ptc['control'])
- stopping all PTCs...")
-trol.send("please stop") # 1 -> N PTCs
-g for PTCs completions...")
+class TC_STOP_PTC_STOP_TESTCASE(TestCase):
+    """
+    Verifies that a running PTC with an infinite alt can be stopped when stopping the testcase (implicit stop)
+    
+    Note that this testcase is either pass, or never returns. So no "fail" is possible for it.
+    """
+    def body(self):
+        ptc = self.create('Looping ptc')
+        control = ptc['control']
+        connect(control, control)
+        ptc.start(BEHAVIOUR_LOOP())
 
-Graceful stop
-= Timer(1.0)
-all_component.DONE,
-log("all PTC stopped.")
-t.TIMEOUT,
-log("all PTC stopped event not detected"),
-setverdict("fail"),
-stop(),
-Verdict from PTC (gracefully stopped)
+        setverdict('pass')
+        # We don't wait for the ptc completion. We stop the testcase.
+        stop()
+
+class TC_KILL_PTC_KILLED_EVENT(TestCase):
+    """
+    Verifies that a running PTC, when stopped, emits a KILLED event.
+    """
+    def body(self):
+        ptc = self.create('Looping ptc')
+        control = ptc['control']
+        connect(control, control)
+        ptc.start(BEHAVIOUR_LOOP())
+        
+        # Graceful stop
+        ptc.kill()
+        t = Timer(1.0)
+        t.start()
+        alt([
+            [ ptc.KILLED,
+                lambda: log("PTC killed, signal received.")
+            ],  
+            [ t.TIMEOUT,
+                lambda: log("PTC not stopped as expected (no signal received)"),
+                lambda: setverdict("fail"),
+                lambda: stop(),
+            ]
+        ])
+        t.stop()
+        setverdict('pass')
+
+class TC_KILL_PTC_DONE_EVENT(TestCase):
+    """
+    Verifies that a running PTC, when stopped, emits a DONE event.
+    """
+    def body(self):
+        ptc = self.create('Looping ptc')
+        control = ptc['control']
+        connect(control, control)
+        ptc.start(BEHAVIOUR_LOOP())
+        
+        # Graceful stop
+        ptc.kill()
+        t = Timer(1.0)
+        t.start()
+        alt([
+            [ ptc.DONE,
+                lambda: log("PTC killed, done signal received.")
+            ],  
+            [ t.TIMEOUT,
+                lambda: log("PTC not killed as expected (no signal received)"),
+                lambda: setverdict("fail"),
+                lambda: stop(),
+            ]
+        ])
+        t.stop()
+        setverdict('pass')
+
+class TC_KILL_PTC_DONE(TestCase):
+    """
+    Verifies that a ptc.done() operation works correctly after a kill() op.
+    This test is actually useless: TC_KILL_PTC_DONE_EVENT tests it, too.
+    """
+    def body(self):
+        ptc = self.create('Looping ptc')
+        control = ptc['control']
+        connect(control, control)
+        ptc.start(BEHAVIOUR_LOOP())
+
+        ptc.kill()
+        ptc.done()
+        setverdict('pass')
+
+class TC_ACTION(TestCase):
+    """
+    Verifies that calling action() with timeout works.
+    """
+    def body(self):
+        t = Timer(7.0)
+        t.start()
+        action("If you see me, click me", timeout = 5.0)
+        duration = t.read()
+        t.stop()
+        delta = 0.200 # 200ms of tolerance
+        if duration > (5.0 + delta):
+            log("Too long to perform action (implictly or not)")
+            self.setverdict('fail')
+        else:
+            self.setverdict('pass')
+
+class TC_ACTIVATE(TestCase):
+    """
+    Verifies the activate/deactivate on default altsteps.
+    """
+    def body(self):
+        port = self.mtc['port']
+        defaultTimer = Timer(name = "default", duration = 0.5)
+        t = Timer(name = "watchdog", duration = 1.0)
+        
+        def altstep_timer():
+            return [
+                [ defaultTimer.TIMEOUT,
+                    lambda: setverdict('pass')
+                ]
+            ]
+        
+        activate(altstep_timer())
+        defaultTimer.start()
+        t.start()
+        
+        alt([
+            [ port.RECEIVE(),
+                lambda: log("oops, received something on an idle port"),
+                lambda: setverdict('fail'),
+                lambda: stop(),
+            ],
+            [ t.TIMEOUT,
+                lambda: log("The watchdog timer expired; the default one should have expired before it"),
+                lambda: setverdict('fail'),
+                lambda: stop(),
+            ]
+        ])
+        
+class TC_DEACTIVATE(TestCase):
+    """
+    Verifies the activate/deactivate on default altsteps.
+    """
+    def body(self):
+        port = self.mtc['port']
+        defaultTimer = Timer(name = "default", duration = 0.5)
+        t = Timer(name = "watchdog", duration = 1.0)
+        
+        def altstep_timer():
+            return [
+                [ defaultTimer.TIMEOUT,
+                    lambda: setverdict('fail')
+                ]
+            ]
+        
+        # Has been tested OK (normally)
+        default_altstep = activate(altstep_timer())
+        
+        # Now, deactivate it
+        deactivate(default_altstep)
+        defaultTimer.start()
+        t.start()
+
+        alt([
+            [ port.RECEIVE(),
+                lambda: log("oops, received something on an idle port"),
+                lambda: setverdict('fail'),
+                lambda: stop(),
+            ],
+            [ t.TIMEOUT,
+                lambda: log("The watchdog timer expired, not hidden by the default altstep"),
+                lambda: setverdict('pass'),
+            ]
+        ])
+
+
+class TC_ALL_COMPONENT_DONE_EVENT(TestCase):
+    """
+    Verifies that 'all component.done' Testerman implementation basically works (in a alt)
+    """
+    def body(self):
+        control = self.mtc['control']
+        
+        nb = 5
+        # Creates N PTCs whose control port is connected to the main control
+        log("Creating and starting all PTCs...")
+        for i in range(nb):
+            ptc = self.create('tc %s' % i)
+            connect(control, ptc['control'])
+            ptc.start(BEHAVIOUR_LOOP())
+        
+        log("Gracefully stopping all PTCs...")
+        control.send("please stop") # 1 -> N PTCs
+        log("Waiting for PTCs completions...")
+
+        # Graceful stop
+        t = Timer(1.0)
+        t.start()
+        alt([
+            [ all_component.DONE,
+                lambda: log("all PTC stopped.")
+            ],
+            [ t.TIMEOUT,
+                lambda: log("all PTC stopped event not detected"),
+                lambda: setverdict("fail"),
+                lambda: stop(),
+            ]
+        ])
+        t.stop()
+        # Verdict from PTC (gracefully stopped)
 
 class TC_ALL_COMPONENT_DONE_EVENT_2(TestCase):
-"""
-Verifies that 'all component.done' Testerman implementation basically works (in a alt)
+    """
+    Verifies that 'all component.done' Testerman implementation basically works (in a alt)
+    
+    Includes a negative test, verifying that the event is not fired too soon.
+    """
+    def body(self):
+        control = self.mtc['control']
+        
+        nb = 5
+        ptcs = []
+        # Creates N PTCs whose control port is connected to the main control
+        log("Creating and starting all PTCs...")
+        for i in range(nb):
+            ptc = self.create('tc %s' % i)
+            connect(control, ptc['control'])
+            ptc.start(BEHAVIOUR_LOOP())
+            ptcs.append(ptc)
+        
+        log("Stopping some PTCs...")
+        for ptc in ptcs[:-1]:
+            ptc.stop()
 
-Includes a negative test, verifying that the event is not fired too soon.
-"""
-def body(self):
-trol = self.mtc['control']
-b = 5
-= []
-Creates N PTCs whose control port is connected to the main control
-g and starting all PTCs...")
-i in range(nb):
-= self.create('tc %s' % i)
-nect(control, ptc['control'])
-d(ptc)
-g some PTCs...")
-ptc in ptcs[:-1]:
-ing that no all_component.DONE is received")
+        log("Verifying that no all_component.DONE is received")
 
-= Timer(1.0)
-all_component.DONE,
-log("all PTC stopped incorrectly detected !"),
-setverdict("fail"),
-stop(),
-t.TIMEOUT,
-log("all PTC stopped event not detected - OK"),
-g the last PTC...")
-g a all_component.DONE event...")
-= Timer(1.0)
-all_component.DONE,
-log("all PTC stopped.")
-t.TIMEOUT,
-log("all PTC stopped event not detected"),
-setverdict("fail"),
-stop(),
-TC_ALL_COMPONENT_DONE(TestCase):
-"""
-Verifies that 'all component.done' Testerman implementation basically works.
-"""
-def body(self):
-trol = self.mtc['control']
-b = 5
-Creates N PTCs whose control port is connected to the main control
-g and starting all PTCs...")
-i in range(nb):
-= self.create('tc %s' % i)
-nect(control, ptc['control'])
- stopping all PTCs...")
-trol.send("please stop") # 1 -> N PTCs
-for PTCs completions...")
-ent.done()
-Verdict from PTC (gracefully stopped)
+        t = Timer(1.0)
+        t.start()
+        alt([
+            [ all_component.DONE,
+                lambda: log("all PTC stopped incorrectly detected !"),
+                lambda: setverdict("fail"),
+                lambda: stop(),
+            ],
+            [ t.TIMEOUT,
+                lambda: log("all PTC stopped event not detected - OK"),
+            ]
+        ])
+        t.stop()
+        
+        log("Stopping the last PTC...")
+        ptcs[-1].stop()
+
+        log("Expecting a all_component.DONE event...")
+        t = Timer(1.0)
+        t.start()
+        alt([
+            [ all_component.DONE,
+                lambda: log("all PTC stopped.")
+            ],
+            [ t.TIMEOUT,
+                lambda: log("all PTC stopped event not detected"),
+                lambda: setverdict("fail"),
+                lambda: stop(),
+            ]
+        ])
+        t.stop()
+        setverdict('pass')
+
+class TC_ALL_COMPONENT_DONE(TestCase):
+    """
+    Verifies that 'all component.done' Testerman implementation basically works.
+    """
+    def body(self):
+        control = self.mtc['control']
+        
+        nb = 5
+        # Creates N PTCs whose control port is connected to the main control
+        log("Creating and starting all PTCs...")
+        for i in range(nb):
+            ptc = self.create('tc %s' % i)
+            connect(control, ptc['control'])
+            ptc.start(BEHAVIOUR_LOOP())
+        
+        log("Gracefully stopping all PTCs...")
+        control.send("please stop") # 1 -> N PTCs
+        log("Wait for PTCs completions...")
+        
+        all_component.done()
+        # Verdict from PTC (gracefully stopped)
 
 class TC_ALL_COMPONENT_STOP(TestCase):
-"""
-Verifies that 'all component.stop' Testerman implementation basically works.
-"""
-def body(self):
-b = 5
-Creates N PTCs whose control port is connected to the main control
-g and starting all PTCs...")
-i in range(nb):
-= self.create('tc %s' % i)
-g all PTCs...")
-ent.stop()
-for PTCs completions...")
-ent.done()
-TC_ANY_COMPONENT_DONE_EVENT(TestCase):
-"""
-Verifies that 'any component.done' Testerman implementation basically works (in a alt)
+    """
+    Verifies that 'all component.stop' Testerman implementation basically works.
+    """
+    def body(self):
+        nb = 5
+        # Creates N PTCs whose control port is connected to the main control
+        log("Creating and starting all PTCs...")
+        for i in range(nb):
+            ptc = self.create('tc %s' % i)
+            ptc.start(BEHAVIOUR_LOOP())
+        
+        log("Stopping all PTCs...")
+        all_component.stop()
+        log("Wait for PTCs completions...")
+        
+        all_component.done()
+        setverdict('pass')
 
-Includes a negative test, verifying that the event is not fired too soon.
-"""
-def body(self):
-trol = self.mtc['control']
-b = 5
-= []
-Creates N PTCs whose control port is connected to the main control
-g and starting all PTCs...")
-i in range(nb):
-= self.create('tc %s' % i)
-nect(control, ptc['control'])
-d(ptc)
-ing that no any_component.DONE is received")
+class TC_ANY_COMPONENT_DONE_EVENT(TestCase):
+    """
+    Verifies that 'any component.done' Testerman implementation basically works (in a alt)
+    
+    Includes a negative test, verifying that the event is not fired too soon.
+    """
+    def body(self):
+        control = self.mtc['control']
+        
+        nb = 5
+        ptcs = []
+        # Creates N PTCs whose control port is connected to the main control
+        log("Creating and starting all PTCs...")
+        for i in range(nb):
+            ptc = self.create('tc %s' % i)
+            connect(control, ptc['control'])
+            ptc.start(BEHAVIOUR_LOOP())
+            ptcs.append(ptc)
+        
+        log("Verifying that no any_component.DONE is received")
 
-= Timer(1.0)
-any_component.DONE,
-log("any PTC stopped incorrectly detected !"),
-setverdict("fail"),
-stop(),
-t.TIMEOUT,
-log("any PTC stopped event not detected - OK"),
-g one PTC...")
-g a any_component.DONE event...")
-= Timer(1.0)
-any_component.DONE,
-log("any PTC stopped.")
-t.TIMEOUT,
-log("any PTC stopped event not detected"),
-setverdict("fail"),
-stop(),
-Stops all running PTC.
-TC_ANY_COMPONENT_DONE(TestCase):
-"""
-Verifies that 'any component.done' Testerman implementation basically works (in a alt)
+        t = Timer(1.0)
+        t.start()
+        alt([
+            [ any_component.DONE,
+                lambda: log("any PTC stopped incorrectly detected !"),
+                lambda: setverdict("fail"),
+                lambda: stop(),
+            ],
+            [ t.TIMEOUT,
+                lambda: log("any PTC stopped event not detected - OK"),
+            ]
+        ])
+        t.stop()
 
-Includes a negative test, verifying that the event is not fired too soon.
-"""
-def body(self):
-trol = self.mtc['control']
-b = 5
-= []
-Creates N PTCs whose control port is connected to the main control
-g and starting all PTCs...")
-i in range(nb):
-= self.create('tc %s' % i)
-nect(control, ptc['control'])
-d(ptc)
-g only one PTC...")
-y_component.done()
-Stops all running PTC.
-TC_SCRIPT_PARAMETERS(TestCase):
-"""
-Verifies that script parameters are correctly availabel and casted in the ATS.
-"""
-def body(self):
-This is very low level Python code for this test.
-You should not have to use this kind of Python built-in functions in
-normal ATSes.
-g that PX_BOOLEAN is a boolean...")
-not (isinstance(PX_BOOLEAN, bool) and PX_BOOLEAN):
- script parameters are not working")
-g that PX_FLOAT is a float...")
-not (isinstance(PX_FLOAT, float) and PX_FLOAT == 19.99):
-script parameters are not working")
-g that PX_INTEGER is an integer...")
-not (isinstance(PX_INTEGER, int) and PX_INTEGER == 10):
-teger script parameters are not working")
-TC_TEMPLATE_TRANSFORMATION(TestCase):
-def body(self):
-= self.mtc['port01']
-= self.mtc['port02']
-nect(p01, p02)
-d(with_(lambda x: x*2, 1))
-= Timer(1.0)
-p02.RECEIVE(2),
-log("Send transformation applied")
-t.TIMEOUT,
-log("Transformation not applied"),
-setverdict(FAIL),
-stop(),
-d("a,b,c")
-= Timer(1.0)
-p02.RECEIVE(with_(lambda x: x.split(','), ["a", "b", any_or_none])),
-log("Matching transformation applied")
-t.TIMEOUT,
-log("Matching Transformation not applied"),
-setverdict(FAIL),
-stop(),
-TC_MATCH_TEST(TestCase):
-"""
-Verifies that a match() operation correctly works (without any alt()).
-"""
-def body(self):
-= ('choiceName', { 'value1': [ 1, 2, 3], 'value2': "hello" })
-= ('choiceName', { 'value1': [ 1, any_or_none() ] })
-gTemplate = ('choiceName', { 'value1': [ 3 ] })
-match(message, template):
-local matching succeeded")
-match(message, mismatchingTemplate):
-local mismatching succeeded")
-TC_SET(TestCase):
-"""
-Verifies the set_() conditional template.
-"""
-def body(self):
-not match([], set_()):
-not match([1], set_(1)):
-not match([1, 2], set_(1, 2)):
-not match([2, 1], set_(1, 2)):
-not match(["abc", 45], set_(45, "abc")):
-not match([dict(k1 = 'v1', k2 = 'v2'), dict(k1 = 'v1', k2 = 'v3')], set_(dict(k1 = 'v1'), dict(k1 = 'v1'))):
-not match([dict(k1 = 'v1', k2 = 'v2'), dict(k1 = 'v1', k2 = 'v3')], set_(dict(k2 = 'v3'), dict(k1 = 'v1'))):
-match([], set_(1)):
-match([1], set_()):
-match([1], set_(2)):
-match([1], set_(1, 2)):
-match([1, 2], set_(1, 3)):
-match([1, 2, 3], set_(1, 2)):
-match(["abc", 45], set_(45, "ab")):
-match([dict(k1 = 'v1', k2 = 'v2'), dict(k1 = 'v1', k2 = 'v3')], set_(dict(k2 = 'v2'), dict(k1 = 'v1', k2 = 'v2'))):
-match([dict(k1 = 'v1', k2 = 'v2'), dict(k1 = 'v1', k2 = 'v3')], set_(dict(k2 = 'v3'))):
-TC_TEMPLATE_IFPRESENT_DICT_ELEMENT_MATCHING(TestCase):
-"""
-Verifies that we can match an optional entry in a dict,
-i.e. matching both a dict without an entry,
-or only with a specific value if the entry is present.
-"""
-def body(self):
-g if_present in dict...")
-= self.mtc['port1']
-= self.mtc['port2']
-nect(p01, p02)
-= Timer(name = "watchdog", duration = 1.0)
-= { 'value': any(), 'optionalValue': ifpresent(greater_than(4)) }
-First attempt without the optional value
-d({ 'value': 1234 })
-p02.RECEIVE(mw_template),
-log("ifpresent element was actually optional - good"),
-p02.RECEIVE(),
-log("ifpresent element was actually required"),
-setverdict(FAIL),
-stop(),
-t.TIMEOUT,
-setverdict(FAIL),
-stop(),
-Second attempt with a matching optional value
-d({ 'value': 1234, 'optionalValue': 5 })
-p02.RECEIVE(mw_template),
-log("ifpresent element probably tested, waiting for next test to be sure of that"),
-p02.RECEIVE(),
-log("ifpresent element not correctly tested"),
-setverdict(FAIL),
-stop(),
-t.TIMEOUT,
-setverdict(FAIL),
-stop(),
-Third attempt with an unexpected optional value
-d({ 'value': 1234, 'optionalValue': 3 })
-p02.RECEIVE(mw_template),
-log("matched an optional value with an mismatching condition"),
-setverdict(FAIL),
-stop(),
-p02.RECEIVE(),
-log("ok"),
-t.TIMEOUT,
-setverdict(FAIL),
-stop(),
-TC_TEMPLATE_IFPRESENT_LIST_ELEMENT_MATCHING(TestCase):
-"""
-Verifies that we can match an optional element in a list,
-i.e. matching both a list without a specific entry,
-or only with a specific value if the entry is present.
-"""
-def body(self):
-g if_present in list...")
-= self.mtc['port1']
-= self.mtc['port2']
-nect(p01, p02)
-= Timer(name = "watchdog", duration = 5.0)
-t.TIMEOUT,
-setverdict(FAIL),
-stop(),
-= [ 'value1', ifpresent(greater_than(4)), 'value2' ]
-First attempt without the optional value
-d([ 'value1', 'value2' ])
-p02.RECEIVE(mw_template),
-log("ifpresent element was actually optional - good"),
-p02.RECEIVE(),
-log("ifpresent element was actually required"),
-setverdict(FAIL),
-stop(),
-Second attempt with a matching optional value
-d([ 'value1', 5, 'value2' ])
-p02.RECEIVE(mw_template),
-log("ifpresent element probably tested, waiting for next test to be sure of that"),
-p02.RECEIVE(),
-log("ifpresent element not correctly tested"),
-setverdict(FAIL),
-stop(),
-Third attempt with an unexpected optional value
-d([ 'value1', 3, 'value2' ])
-p02.RECEIVE(mw_template),
-log("matched an optional value with an mismatching condition"),
-setverdict(FAIL),
-stop(),
-p02.RECEIVE(),
-log("mistmatching condition detected on optional element"),
-World-wide example:
-SOAP header optional matching (xml codec output)
-velope = ('Envelope', { 'ns': 'soap', 'children': [
-If an element is present before the Body, must be the optional Header
-t( ('Header', { 'ns': 'soap' } ) ),
-', { 'ns': 'soap' })
-Must match a basic Envelope without any header
-d( ('Envelope', { 'ns': 'soap', 'children': [
-', {'ns': 'soap'})
-velope)
+        log("Stopping one PTC...")
+        ptcs[2].stop()
 
-Must match an Envelope with a header
-d( ('Envelope', { 'ns': 'soap', 'children': [
-{ 'ns': 'soap' }),
-', { 'ns': 'soap' })
-velope)
-Must not match an Envelope with some strange elements
-d( ('Envelope', { 'ns': 'soap', 'children': [
-{ 'ns': 'not/soap' }),
-', { 'ns': 'soap' })
-p02.RECEIVE(mw_soap_envelope),
-log("Invalid SOAP envelope matched"),
-setverdict(FAIL),
-stop(),
-p02.RECEIVE(),
-log("Invalid SOAP envelope detected"),
-Additional elements
-d( ('Envelope', { 'ns': 'soap', 'children': [
-{ 'ns': 'soap' }),
-{ 'ns': 'soap' }),
-', { 'ns': 'soap' })
-p02.RECEIVE(mw_soap_envelope),
-log("Invalid SOAP envelope matched"),
-setverdict(FAIL),
-stop(),
-p02.RECEIVE(),
-log("Invalid SOAP envelope detected"),
-Additional elements
-d( ('Envelope', { 'ns': 'soap', 'children': [
-{ 'ns': 'soap' }),
-{ 'ns': 'soap' }),
-', { 'ns': 'soap' })
-p02.RECEIVE(mw_soap_envelope),
-log("Invalid SOAP envelope matched"),
-setverdict(FAIL),
-stop(),
-p02.RECEIVE(),
-log("Invalid SOAP envelope detected"),
-Additional elements
-d( ('Envelope', { 'ns': 'soap', 'children': [
-{ 'ns': 'soap' }),
-{ 'ns': 'soap' }),
-', { 'ns': 'soap' })
-p02.RECEIVE(mw_soap_envelope),
-log("Invalid SOAP envelope matched"),
-setverdict(FAIL),
-stop(),
-p02.RECEIVE(),
-log("Invalid SOAP envelope detected"),
-Another real-world example: XML optional elements
-matching.
-= [ 
-datory-element', {'ns': 'ns1', 'value': 'value1'}),
-t( ('optional-element1', {'ns': 'ns1', 'value': 'optional value'}) ),
-t( ('optional-element2', {'ns': 'ns1', 'value': any_or_none() }) ),
-t( ('optional-element3', {'ns': 'ns2', 'value': any() }) ),
-A collection of matching tests
-d([ 
-datory-element', {'ns': 'ns1', 'value': 'value1'}),
-d([ 
-datory-element', {'ns': 'ns1', 'value': 'value1'}),
-al-element1', {'ns': 'ns1', 'value': 'optional value'}),
-d([ 
-datory-element', {'ns': 'ns1', 'value': 'value1'}),
-al-element1', {'ns': 'ns1', 'value': 'optional value'}),
-al-element2', {'ns': 'ns1', 'value': '' }),
-d([ 
-datory-element', {'ns': 'ns1', 'value': 'value1'}),
-al-element1', {'ns': 'ns1', 'value': 'optional value'}),
-al-element2', {'ns': 'ns1', 'value': '' }),
-al-element3', {'ns': 'ns2', 'value': 'something' }),
-d([ 
-datory-element', {'ns': 'ns1', 'value': 'value1'}),
-al-element3', {'ns': 'ns2', 'value': 'something' }),
-d([ 
-datory-element', {'ns': 'ns1', 'value': 'value1'}),
-al-element1', {'ns': 'ns1', 'value': 'optional value'}),
-al-element3', {'ns': 'ns2', 'value': 'something' }),
-And some non-matching tests
-d([ 
-datory-element', {'ns': 'ns1', 'value': 'value1'}),
-al-element2', {'ns': 'ns1', 'value': '' }),
-al-element1', {'ns': 'ns1', 'value': 'optional value'}),
-al-element3', {'ns': 'ns2', 'value': 'something' }),
-p02.RECEIVE(mw_xml),
-setverdict(FAIL),
-stop(),
-p02.RECEIVE(),
-log("Mismatching optional elements detected"),
-d([ 
-datory-element', {'ns': 'ns1', 'value': 'value1'}),
-expected-element', {'ns': 'ns1', 'value': '' }),
-al-element3', {'ns': 'ns2', 'value': 'something' }),
-p02.RECEIVE(mw_xml),
-setverdict(FAIL),
-stop(),
-p02.RECEIVE(),
-log("Mismatching optional elements detected"),
-d([ 
-al-element1', {'ns': 'ns1', 'value': 'optional value'}),
-al-element2', {'ns': 'ns1', 'value': '' }),
-al-element3', {'ns': 'ns2', 'value': 'something' }),
-datory-element', {'ns': 'ns1', 'value': 'value1'}),
-p02.RECEIVE(mw_xml),
-setverdict(FAIL),
-stop(),
-p02.RECEIVE(),
-log("Mismatching optional elements detected"),
-d([ 
-datory-element', {'ns': 'ns1', 'value': 'value1'}),
-al-element1', {'ns': 'ns1', 'value': 'optional value'}),
-al-element2', {'ns': 'ns1', 'value': '' }),
-expected-element3', {'ns': 'ns2', 'value': 'something' }),
-p02.RECEIVE(mw_xml),
-setverdict(FAIL),
-stop(),
-p02.RECEIVE(),
-log("Mismatching optional elements detected"),
-Control definition
+        log("Expecting a any_component.DONE event...")
+        t = Timer(1.0)
+        t.start()
+        alt([
+            [ any_component.DONE,
+                lambda: log("any PTC stopped.")
+            ],
+            [ t.TIMEOUT,
+                lambda: log("any PTC stopped event not detected"),
+                lambda: setverdict("fail"),
+                lambda: stop(),
+            ]
+        ])
+        t.stop()
+        setverdict('pass')
+        # Stops all running PTC.
+        stop()
+
+class TC_ANY_COMPONENT_DONE(TestCase):
+    """
+    Verifies that 'any component.done' Testerman implementation basically works (in a alt)
+    
+    Includes a negative test, verifying that the event is not fired too soon.
+    """
+    def body(self):
+        control = self.mtc['control']
+        
+        nb = 5
+        ptcs = []
+        # Creates N PTCs whose control port is connected to the main control
+        log("Creating and starting all PTCs...")
+        for i in range(nb):
+            ptc = self.create('tc %s' % i)
+            connect(control, ptc['control'])
+            ptc.start(BEHAVIOUR_LOOP())
+            ptcs.append(ptc)
+        
+        log("Stopping only one PTC...")
+        ptcs[2].stop()
+
+        any_component.done()
+        setverdict('pass')
+        # Stops all running PTC.
+        stop()
+
+
+class TC_SCRIPT_PARAMETERS(TestCase):
+    """
+    Verifies that script parameters are correctly availabel and casted in the ATS.
+    """
+    def body(self):
+        # This is very low level Python code for this test.
+        # You should not have to use this kind of Python built-in functions in
+        # normal ATSes.
+        log("Checking that PX_BOOLEAN is a boolean...")
+        if not (isinstance(PX_BOOLEAN, bool) and PX_BOOLEAN):
+            log("Boolean script parameters are not working")
+            setverdict(FAIL)
+        log("Checking that PX_FLOAT is a float...")
+        if not (isinstance(PX_FLOAT, float) and PX_FLOAT == 19.99):
+            log("Float script parameters are not working")
+            setverdict(FAIL)
+        log("Checking that PX_INTEGER is an integer...")
+        if not (isinstance(PX_INTEGER, int) and PX_INTEGER == 10):
+            log("Integer script parameters are not working")
+            setverdict(FAIL)
+        setverdict(PASS)
+
+
+class TC_TEMPLATE_TRANSFORMATION(TestCase):
+    def body(self):
+        p01 = self.mtc['port01']
+        p02 = self.mtc['port02']
+        connect(p01, p02)
+        
+        p01.send(with_(lambda x: x*2, 1))
+        t = Timer(1.0)
+        t.start()
+        alt([
+            [ p02.RECEIVE(2),
+                lambda: log("Send transformation applied")
+            ],
+            [ t.TIMEOUT,
+                lambda: log("Transformation not applied"),
+                lambda: setverdict(FAIL),
+                lambda: stop(),
+            ]
+        ])
+        t.stop()
+
+        p01.send("a,b,c")
+        t = Timer(1.0)
+        t.start()
+        alt([
+            [ p02.RECEIVE(with_(lambda x: x.split(','), ["a", "b", any_or_none])),
+                lambda: log("Matching transformation applied")
+            ],
+            [ t.TIMEOUT,
+                lambda: log("Matching Transformation not applied"),
+                lambda: setverdict(FAIL),
+                lambda: stop(),
+            ]
+        ])
+        t.stop()
+        setverdict(PASS)
+
+class TC_MATCH_TEST(TestCase):
+    """
+    Verifies that a match() operation correctly works (without any alt()).
+    """
+    def body(self):
+        message = ('choiceName', { 'value1': [ 1, 2, 3], 'value2': "hello" })
+        template = ('choiceName', { 'value1': [ 1, any_or_none() ] })
+        mismatchingTemplate = ('choiceName', { 'value1': [ 3 ] })
+        
+        if match(message, template):
+            log("OK, local matching succeeded")
+        else:
+            setverdict(FAIL)
+            stop()
+        
+        if match(message, mismatchingTemplate):
+            setverdict(FAIL)
+            stop()
+        else:
+            log("OK, local mismatching succeeded")
+        
+        setverdict(PASS)
+
+
+class TC_SET(TestCase):
+    """
+    Verifies the set_() conditional template.
+    """
+    def body(self):
+        
+        if not match([], set_()):
+            setverdict(FAIL)
+        if not match([1], set_(1)):
+            setverdict(FAIL)
+        if not match([1, 2], set_(1, 2)):
+            setverdict(FAIL)
+        if not match([2, 1], set_(1, 2)):
+            setverdict(FAIL)
+        if not match(["abc", 45], set_(45, "abc")):
+            setverdict(FAIL)
+        if not match([dict(k1 = 'v1', k2 = 'v2'), dict(k1 = 'v1', k2 = 'v3')], set_(dict(k1 = 'v1'), dict(k1 = 'v1'))):
+            setverdict(FAIL)
+        if not match([dict(k1 = 'v1', k2 = 'v2'), dict(k1 = 'v1', k2 = 'v3')], set_(dict(k2 = 'v3'), dict(k1 = 'v1'))):
+            setverdict(FAIL)
+
+        if match([], set_(1)):
+            setverdict(FAIL)
+        if match([1], set_()):
+            setverdict(FAIL)
+        if match([1], set_(2)):
+            setverdict(FAIL)
+        if match([1], set_(1, 2)):
+            setverdict(FAIL)
+        if match([1, 2], set_(1, 3)):
+            setverdict(FAIL)
+        if match([1, 2, 3], set_(1, 2)):
+            setverdict(FAIL)
+        if match(["abc", 45], set_(45, "ab")):
+            setverdict(FAIL)
+        if match([dict(k1 = 'v1', k2 = 'v2'), dict(k1 = 'v1', k2 = 'v3')], set_(dict(k2 = 'v2'), dict(k1 = 'v1', k2 = 'v2'))):
+            setverdict(FAIL)
+        if match([dict(k1 = 'v1', k2 = 'v2'), dict(k1 = 'v1', k2 = 'v3')], set_(dict(k2 = 'v3'))):
+            setverdict(FAIL)
+
+        setverdict(PASS)
+
+class TC_TEMPLATE_IFPRESENT_DICT_ELEMENT_MATCHING(TestCase):
+    """
+    Verifies that we can match an optional entry in a dict,
+    i.e. matching both a dict without an entry,
+    or only with a specific value if the entry is present.
+    """
+    def body(self):
+        log("Testing if_present in dict...")
+        p01 = self.mtc['port1']
+        p02 = self.mtc['port2']
+        connect(p01, p02)
+        
+        t = Timer(name = "watchdog", duration = 1.0)
+        t.start()
+
+        mw_template = { 'value': any(), 'optionalValue': ifpresent(greater_than(4)) }
+        # First attempt without the optional value
+        p01.send({ 'value': 1234 })
+        alt([
+            [ p02.RECEIVE(mw_template),
+                lambda: log("ifpresent element was actually optional - good"),
+            ],
+            [ p02.RECEIVE(),
+                lambda: log("ifpresent element was actually required"),
+                lambda: setverdict(FAIL),
+                lambda: stop(),
+            ],
+            [ t.TIMEOUT,
+                lambda: setverdict(FAIL),
+                lambda: stop(),
+            ],
+        ])
+        
+        # Second attempt with a matching optional value
+        p01.send({ 'value': 1234, 'optionalValue': 5 })
+        alt([
+            [ p02.RECEIVE(mw_template),
+                lambda: log("ifpresent element probably tested, waiting for next test to be sure of that"),
+            ],
+            [ p02.RECEIVE(),
+                lambda: log("ifpresent element not correctly tested"),
+                lambda: setverdict(FAIL),
+                lambda: stop(),
+            ],
+            [ t.TIMEOUT,
+                lambda: setverdict(FAIL),
+                lambda: stop(),
+            ],
+        ])
+
+        # Third attempt with an unexpected optional value
+        p01.send({ 'value': 1234, 'optionalValue': 3 })
+        alt([
+            [ p02.RECEIVE(mw_template),
+                lambda: log("matched an optional value with an mismatching condition"),
+                lambda: setverdict(FAIL),
+                lambda: stop(),
+            ],
+            [ p02.RECEIVE(),
+                lambda: log("ok"),
+            ],
+            [ t.TIMEOUT,
+                lambda: setverdict(FAIL),
+                lambda: stop(),
+            ],
+        ])
+        
+        setverdict(PASS)
+
+class TC_TEMPLATE_IFPRESENT_LIST_ELEMENT_MATCHING(TestCase):
+    """
+    Verifies that we can match an optional element in a list,
+    i.e. matching both a list without a specific entry,
+    or only with a specific value if the entry is present.
+    """
+    def body(self):
+        log("Testing if_present in list...")
+        p01 = self.mtc['port1']
+        p02 = self.mtc['port2']
+        connect(p01, p02)
+        
+        t = Timer(name = "watchdog", duration = 5.0)
+        t.start()
+        
+        activate([
+            [ t.TIMEOUT,
+                lambda: setverdict(FAIL),
+                lambda: stop(),
+            ],
+        ])
+
+        mw_template = [ 'value1', ifpresent(greater_than(4)), 'value2' ]
+        # First attempt without the optional value
+        p01.send([ 'value1', 'value2' ])
+        alt([
+            [ p02.RECEIVE(mw_template),
+                lambda: log("ifpresent element was actually optional - good"),
+            ],
+            [ p02.RECEIVE(),
+                lambda: log("ifpresent element was actually required"),
+                lambda: setverdict(FAIL),
+                lambda: stop(),
+            ],
+        ])
+        
+        # Second attempt with a matching optional value
+        p01.send([ 'value1', 5, 'value2' ])
+        alt([
+            [ p02.RECEIVE(mw_template),
+                lambda: log("ifpresent element probably tested, waiting for next test to be sure of that"),
+            ],
+            [ p02.RECEIVE(),
+                lambda: log("ifpresent element not correctly tested"),
+                lambda: setverdict(FAIL),
+                lambda: stop(),
+            ],
+        ])
+
+        # Third attempt with an unexpected optional value
+        p01.send([ 'value1', 3, 'value2' ])
+        alt([
+            [ p02.RECEIVE(mw_template),
+                lambda: log("matched an optional value with an mismatching condition"),
+                lambda: setverdict(FAIL),
+                lambda: stop(),
+            ],
+            [ p02.RECEIVE(),
+                lambda: log("mistmatching condition detected on optional element"),
+            ]
+        ])
+        
+        # World-wide example:
+        # SOAP header optional matching (xml codec output)
+        mw_soap_envelope = ('Envelope', { 'ns': 'soap', 'children': [
+            # If an element is present before the Body, must be the optional Header
+            ifpresent( ('Header', { 'ns': 'soap' } ) ),
+            ('Body', { 'ns': 'soap' })
+            ]})
+        
+        # Must match a basic Envelope without any header
+        p01.send( ('Envelope', { 'ns': 'soap', 'children': [
+            ('Body', {'ns': 'soap'})
+        ]}))
+        p02.receive(mw_soap_envelope)
+
+        # Must match an Envelope with a header
+        p01.send( ('Envelope', { 'ns': 'soap', 'children': [
+            ('Header', { 'ns': 'soap' }),
+            ('Body', { 'ns': 'soap' })
+        ]}))
+        p02.receive(mw_soap_envelope)
+        
+        # Must not match an Envelope with some strange elements
+        p01.send( ('Envelope', { 'ns': 'soap', 'children': [
+            ('Header', { 'ns': 'not/soap' }),
+            ('Body', { 'ns': 'soap' })
+        ]}))
+        alt([
+            [ p02.RECEIVE(mw_soap_envelope),
+                lambda: log("Invalid SOAP envelope matched"),   
+                lambda: setverdict(FAIL),
+                lambda: stop(),
+            ],
+            [ p02.RECEIVE(),
+                lambda: log("Invalid SOAP envelope detected"),
+            ]
+        ])
+
+        # Additional elements
+        p01.send( ('Envelope', { 'ns': 'soap', 'children': [
+            ('Header', { 'ns': 'soap' }),
+            ('Header', { 'ns': 'soap' }),
+            ('Body', { 'ns': 'soap' })
+        ]}))
+        alt([
+            [ p02.RECEIVE(mw_soap_envelope),
+                lambda: log("Invalid SOAP envelope matched"),   
+                lambda: setverdict(FAIL),
+                lambda: stop(),
+            ],
+            [ p02.RECEIVE(),
+                lambda: log("Invalid SOAP envelope detected"),
+            ]
+        ])
+
+        # Additional elements
+        p01.send( ('Envelope', { 'ns': 'soap', 'children': [
+            ('Header', { 'ns': 'soap' }),
+            ('Post-Header', { 'ns': 'soap' }),
+            ('Body', { 'ns': 'soap' })
+        ]}))
+        alt([
+            [ p02.RECEIVE(mw_soap_envelope),
+                lambda: log("Invalid SOAP envelope matched"),   
+                lambda: setverdict(FAIL),
+                lambda: stop(),
+            ],
+            [ p02.RECEIVE(),
+                lambda: log("Invalid SOAP envelope detected"),
+            ]
+        ])
+
+        # Additional elements
+        p01.send( ('Envelope', { 'ns': 'soap', 'children': [
+            ('Pre-Header', { 'ns': 'soap' }),
+            ('Header', { 'ns': 'soap' }),
+            ('Body', { 'ns': 'soap' })
+        ]}))
+        alt([
+            [ p02.RECEIVE(mw_soap_envelope),
+                lambda: log("Invalid SOAP envelope matched"),   
+                lambda: setverdict(FAIL),
+                lambda: stop(),
+            ],
+            [ p02.RECEIVE(),
+                lambda: log("Invalid SOAP envelope detected"),
+            ]
+        ])
+        
+        # Another real-world example: XML optional elements
+        # matching.
+        mw_xml = [ 
+            ('mandatory-element', {'ns': 'ns1', 'value': 'value1'}),
+            ifpresent( ('optional-element1', {'ns': 'ns1', 'value': 'optional value'}) ),
+            ifpresent( ('optional-element2', {'ns': 'ns1', 'value': any_or_none() }) ),
+            ifpresent( ('optional-element3', {'ns': 'ns2', 'value': any() }) ),
+        ]
+
+        # A collection of matching tests
+        p01.send([ 
+            ('mandatory-element', {'ns': 'ns1', 'value': 'value1'}),
+        ])
+        p02.receive(mw_xml)
+
+        p01.send([ 
+            ('mandatory-element', {'ns': 'ns1', 'value': 'value1'}),
+            ('optional-element1', {'ns': 'ns1', 'value': 'optional value'}),
+        ])
+        p02.receive(mw_xml)
+
+        p01.send([ 
+            ('mandatory-element', {'ns': 'ns1', 'value': 'value1'}),
+            ('optional-element1', {'ns': 'ns1', 'value': 'optional value'}),
+            ('optional-element2', {'ns': 'ns1', 'value': '' }),
+        ])
+        p02.receive(mw_xml)
+
+        p01.send([ 
+            ('mandatory-element', {'ns': 'ns1', 'value': 'value1'}),
+            ('optional-element1', {'ns': 'ns1', 'value': 'optional value'}),
+            ('optional-element2', {'ns': 'ns1', 'value': '' }),
+            ('optional-element3', {'ns': 'ns2', 'value': 'something' }),
+        ])
+        p02.receive(mw_xml)
+
+        p01.send([ 
+            ('mandatory-element', {'ns': 'ns1', 'value': 'value1'}),
+            ('optional-element3', {'ns': 'ns2', 'value': 'something' }),
+        ])
+        p02.receive(mw_xml)
+
+        p01.send([ 
+            ('mandatory-element', {'ns': 'ns1', 'value': 'value1'}),
+            ('optional-element1', {'ns': 'ns1', 'value': 'optional value'}),
+            ('optional-element3', {'ns': 'ns2', 'value': 'something' }),
+        ])
+        p02.receive(mw_xml)
+
+
+        # And some non-matching tests
+        p01.send([ 
+            ('mandatory-element', {'ns': 'ns1', 'value': 'value1'}),
+            ('optional-element2', {'ns': 'ns1', 'value': '' }),
+            ('optional-element1', {'ns': 'ns1', 'value': 'optional value'}),
+            ('optional-element3', {'ns': 'ns2', 'value': 'something' }),
+        ])
+        alt([
+            [ p02.RECEIVE(mw_xml),
+                lambda: setverdict(FAIL),
+                lambda: stop(),
+            ],
+            [ p02.RECEIVE(),
+                lambda: log("Mismatching optional elements detected"),
+            ]
+        ])
+
+        p01.send([ 
+            ('mandatory-element', {'ns': 'ns1', 'value': 'value1'}),
+            ('unexpected-element', {'ns': 'ns1', 'value': '' }),
+            ('optional-element3', {'ns': 'ns2', 'value': 'something' }),
+        ])
+        alt([
+            [ p02.RECEIVE(mw_xml),
+                lambda: setverdict(FAIL),
+                lambda: stop(),
+            ],
+            [ p02.RECEIVE(),
+                lambda: log("Mismatching optional elements detected"),
+            ]
+        ])
+
+        p01.send([ 
+            ('optional-element1', {'ns': 'ns1', 'value': 'optional value'}),
+            ('optional-element2', {'ns': 'ns1', 'value': '' }),
+            ('optional-element3', {'ns': 'ns2', 'value': 'something' }),
+            ('mandatory-element', {'ns': 'ns1', 'value': 'value1'}),
+        ])
+        alt([
+            [ p02.RECEIVE(mw_xml),
+                lambda: setverdict(FAIL),
+                lambda: stop(),
+            ],
+            [ p02.RECEIVE(),
+                lambda: log("Mismatching optional elements detected"),
+            ]
+        ])
+
+        p01.send([ 
+            ('mandatory-element', {'ns': 'ns1', 'value': 'value1'}),
+            ('optional-element1', {'ns': 'ns1', 'value': 'optional value'}),
+            ('optional-element2', {'ns': 'ns1', 'value': '' }),
+            ('unexpected-element3', {'ns': 'ns2', 'value': 'something' }),
+        ])
+        alt([
+            [ p02.RECEIVE(mw_xml),
+                lambda: setverdict(FAIL),
+                lambda: stop(),
+            ],
+            [ p02.RECEIVE(),
+                lambda: log("Mismatching optional elements detected"),
+            ]
+        ])
+        
+        setverdict(PASS)
+
+##
+# Control definition
 ##
 
 TC_TIMER("Testerman autotest: timer management").execute()
