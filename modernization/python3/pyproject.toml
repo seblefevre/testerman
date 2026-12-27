@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "testerman-core"
-version = "1.4.8"
+version = "3.0.0"
 description = "Testerman core libraries (Python 3 port)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -26,7 +26,10 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Topic :: Software Development :: Testing",
 ]
-dependencies = []
+dependencies = [
+    "jinja2>=3.0",
+    "PyYAML>=6.0",
+]
 
 [project.optional-dependencies]
 dev = [
@@ -53,7 +56,11 @@ testerman-tci = "TestermanTTCN3:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["core*"]
+include = ["core*", "te_profiles*"]
+
+[tool.setuptools.package-data]
+"te_profiles" = ["profiles.yaml"]
+"te_profiles.python3" = ["template.jinja2"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

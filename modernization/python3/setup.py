@@ -9,11 +9,12 @@ from setuptools import setup, find_packages
 
 setup(
     name="testerman-core",
-    version="1.4.8.post0",
+    version="3.0.0",
     description="Testerman core libraries (Python 3 port)",
-    packages=find_packages(include=["core", "core.*"]),
+    packages=find_packages(include=["core", "core.*", "te_profiles", "te_profiles.*"]),
+    package_data={"te_profiles": ["profiles.yaml"], "te_profiles.python3": ["template.jinja2"]},
     python_requires=">=3.10",
-    install_requires=[],
+    install_requires=["jinja2>=3.0", "PyYAML>=6.0"],
     extras_require={
         "dev": [
             "pytest>=7.0",

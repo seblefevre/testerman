@@ -1,7 +1,7 @@
 # __METADATA__BEGIN__
 # {
 #   "description": "Testerman auto test to pass before any release.",
-#   "language_api": "v3",
+#   "ats_profile": "python3",
 #   "prerequisites": [],
 #   "parameters": {
 #     "PX_BOOLEAN": {

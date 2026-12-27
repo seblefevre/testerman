@@ -7,7 +7,7 @@ Users use this to submit tests, query results, and monitor execution.
 
 Usage:
     testerman ats run <ats-file>              # Run an ATS file
-    testerman ats info <ats-file>             # Get ATS file info (version, metadata)
+    testerman ats info <ats-file>             # Get ATS file info (profile, metadata)
     testerman job list                        # List jobs
     testerman job status <job-id>             # Get job status
     testerman job watch <job-id>              # Watch job execution
@@ -37,20 +37,20 @@ from typing import Dict, List, Optional, Any
 from urllib.parse import urlparse, urljoin
 
 
-def _output(data: Any, use_json: bool) -> None:
+def _output(data: Any, use_json: bool, sort_keys: bool = False) -> None:
     """Print data as raw JSON (--json) or human-readable YAML (default).
 
     Falls back to indented JSON if PyYAML is not installed.
     """
     if use_json:
-        print(json.dumps(data, indent=2, ensure_ascii=False))
+        print(json.dumps(data, indent=2, ensure_ascii=False, sort_keys=sort_keys))
     else:
         try:
             import yaml
             print(yaml.dump(data, default_flow_style=False, allow_unicode=True,
-                            sort_keys=False).rstrip())
+                            sort_keys=sort_keys).rstrip())
         except ImportError:
-            print(json.dumps(data, indent=2, ensure_ascii=False))
+            print(json.dumps(data, indent=2, ensure_ascii=False, sort_keys=sort_keys))
 
 
 # ============================================================================
@@ -139,7 +139,8 @@ class ApiClient:
         return f"{self.base_url}/api/v1{endpoint}"
     
     def submit_job(self, ats_source: str, name: str = None, 
-                   parameters: Dict = None, selected_groups: List[str] = None) -> Dict:
+                   parameters: Dict = None, selected_groups: List[str] = None,
+                   ats_profile: str = None) -> Dict:
         """Submit a test job"""
         import urllib.request
         import urllib.error
@@ -155,6 +156,8 @@ class ApiClient:
             'username': 'cli',
             'groups': selected_groups or []
         }
+        if ats_profile:
+            data['ats_profile'] = ats_profile
         
         try:
             req = urllib.request.Request(
@@ -170,9 +173,10 @@ class ApiClient:
         except urllib.error.HTTPError as e:
             try:
                 error_data = json.loads(e.read().decode('utf-8'))
-                raise Exception(f"Server error: {error_data.get('message', str(e))}")
-            except:
-                raise Exception(f"Server error: HTTP {e.code}")
+            except (ValueError, UnicodeDecodeError):
+                error_data = {}
+            detail = error_data.get('detail', error_data.get('message', str(e)))
+            raise Exception(f"Server error: {detail}")
         except Exception as e:
             raise Exception(f"Failed to submit job: {e}")
     
@@ -289,7 +293,8 @@ class ApiClient:
         except Exception as e:
             raise Exception(f"Failed to set server config: {e}")
     
-    def build_te(self, ats_source: str, ats_name: str, output_file: str) -> Dict:
+    def build_te(self, ats_source: str, ats_name: str, output_file: str,
+                 ats_profile: str = None) -> Dict:
         """Build a Test Executable from ATS source"""
         import urllib.request
         import base64
@@ -300,6 +305,8 @@ class ApiClient:
             'source': ats_source,
             'job_id': ats_name,  # Server expects job_id, not name
         }
+        if ats_profile:
+            data['ats_profile'] = ats_profile
         
         try:
             req = urllib.request.Request(
@@ -339,9 +346,10 @@ class ApiClient:
         except urllib.error.HTTPError as e:
             try:
                 error_data = json.loads(e.read().decode('utf-8'))
-                raise Exception(f"Server error: {error_data.get('message', str(e))}")
-            except:
-                raise Exception(f"Server error: HTTP {e.code}")
+            except (ValueError, UnicodeDecodeError):
+                error_data = {}
+            detail = error_data.get('detail', error_data.get('message', str(e)))
+            raise Exception(f"Server error: {detail}")
         except Exception as e:
             raise Exception(f"Failed to build TE: {e}")
 
@@ -364,9 +372,10 @@ class ApiClient:
         except urllib.error.HTTPError as e:
             try:
                 error_data = json.loads(e.read().decode('utf-8'))
-                raise Exception(f"Server error: {error_data.get('message', str(e))}")
-            except:
-                raise Exception(f"Server error: HTTP {e.code}")
+            except (ValueError, UnicodeDecodeError):
+                error_data = {}
+            detail = error_data.get('detail', error_data.get('message', str(e)))
+            raise Exception(f"Server error: {detail}")
         except Exception as e:
             raise Exception(f"Failed to get ATS info: {e}")
 
@@ -576,7 +585,8 @@ class Commands:
                 source,
                 name=args.name or ats_file.stem,
                 parameters=parameters,
-                selected_groups=args.groups.split(',') if args.groups else None
+                selected_groups=args.groups.split(',') if args.groups else None,
+                ats_profile=args.ats_profile
             )
             _output(result.get('data', result), args.json)
             return 0
@@ -684,7 +694,7 @@ class Commands:
             return 1
     
     def cmd_ats_info(self, args):
-        """Get ATS file info (version, metadata) from server"""
+        """Get ATS file info (profile, metadata) from server"""
         ats_file = Path(args.file)
 
         if not ats_file.exists():
@@ -701,7 +711,11 @@ class Commands:
             return 1
 
         data = result.get('data', result)
-        _output(data.get('metadata', data), args.json)
+        metadata = data.get('metadata', data)
+        if isinstance(metadata, dict) and data.get('ats_profile'):
+            metadata = dict(metadata)
+            metadata.setdefault('ats_profile', data['ats_profile'])
+        _output(metadata, args.json, sort_keys=True)
         return 0
     
     def cmd_ats_build_te(self, args):
@@ -724,11 +738,12 @@ class Commands:
             print(f"Building Test Executable from: {ats_file}")
             print(f"Output file: {output_path}")
             
-            # Call client to build TE (will use detected language API)
+            # Call client to build TE using the ATS profile metadata or override
             result = self.client.build_te(
                 ats_source=source,
                 ats_name=ats_file.stem,
-                output_file=str(output_path)
+                output_file=str(output_path),
+                ats_profile=args.ats_profile
             )
             
             # Check if file was created
@@ -863,7 +878,7 @@ Examples:
         """
     )
     
-    parser.add_argument('--version', action='version', version='testerman 4.0.0')
+    parser.add_argument('--version', action='version', version='testerman 3.0.0')
     parser.add_argument('--config', help='Configuration file')
     parser.add_argument('--server', help='Server URL')
     parser.add_argument('--json', action='store_true', help='Output raw JSON instead of formatted YAML (can appear anywhere in the command)')
@@ -905,15 +920,17 @@ Examples:
     run_parser.add_argument('--name', help='Job name')
     run_parser.add_argument('--param', action='append', default=[], help='Parameters (KEY=VALUE)')
     run_parser.add_argument('--groups', help='Selected groups (comma-separated)')
+    run_parser.add_argument('--ats-profile', help='ATS source profile (overrides ATS metadata)')
     
     # ats info
-    info_parser = ats_subparsers.add_parser('info', help='Get ATS file info (version, metadata)')
+    info_parser = ats_subparsers.add_parser('info', help='Get ATS file info (profile, metadata)')
     info_parser.add_argument('file', help='ATS file to analyze')
     
     # ats build-te
     build_te_parser = ats_subparsers.add_parser('build-te', help='Build Test Executable from ATS file')
     build_te_parser.add_argument('file', help='ATS file to build')
     build_te_parser.add_argument('-o', '--output', help='Output egg file (default: <ats-file>.egg)')
+    build_te_parser.add_argument('--ats-profile', help='ATS source profile (overrides ATS metadata)')
     
     # Config commands
     config_parser = subparsers.add_parser('config', help='Configuration management')

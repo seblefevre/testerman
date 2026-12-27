@@ -1,0 +1,80 @@
+# ATS Profile Configuration
+# Defines supported ATS source profiles and their TE generation metadata
+
+ats_profiles:
+  python3:
+    name: "Python 3 TTCN-3 API"
+    description: "Python 3 port of the original TTCN-3 API"
+    version: "1.0.0"
+    implemented: true
+    python_version: "3.10+"
+    executable: "python3"
+    
+    # Library paths relative to te_profiles/python3/
+    libraries:
+      - "TestermanTTCN3.py"
+      # - "TestermanSA.py"
+      # - "TestermanPA.py"
+      # - "TestermanCD.py"
+      # - "TestermanTCI.py"
+    
+    # Template for TE generation
+    template: "template.jinja2"
+    
+    # Default parameters
+    defaults:
+      timeout: 30
+      log_level: "INFO"
+    
+    # Supported ATS file extensions
+    ats_extensions:
+      - ".ats"
+
+    
+    # Execution metadata
+    execution:
+      # The entry point function/class in the generated TE
+      entry_point: "run_test"
+      # How to invoke the TE
+      invoke: "python3 __main__.py"
+      # Working directory
+      work_dir: "."
+      
+    # Test case discovery
+    discovery:
+      # Pattern to find test cases in ATS source
+      test_case_pattern: "^class TC_.*TestCase"
+      # Pattern to find behaviors
+      behavior_pattern: "^class .*Behaviour"
+      # Pattern to find preambles
+      preamble_pattern: "^class.*Preamble.*TestCase"
+      # Pattern to find postambles
+      postamble_pattern: "^class.*Postamble.*TestCase"
+    
+    # Logging configuration
+    logging:
+      # Default log output format
+      format: "[%(timestamp)s] [%(level)s] %(message)s"
+      # Default log output file (relative to job directory)
+      file: "test.log"
+      # Log to stdout
+      stdout: true
+      # Log to file
+      file_enabled: true
+    
+    # Error handling
+    error_handling:
+      # How to handle unhandled exceptions
+      exception_handler: "log_and_fail"
+      # Whether to capture stack traces
+      capture_stacktrace: true
+      
+  legacy:
+    name: "Legacy TTCN-3 API"
+    description: "Legacy Testerman ATS (Python 2 and XML metadata)"
+    version: "1.0.0"
+    python_version: "2.7"
+    executable: "python2"
+    deprecated: true
+    implemented: false
+    note: "ATS identification is available; TE generation is not implemented yet"

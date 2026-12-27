@@ -17,10 +17,10 @@ class TestVersions:
     """Test version information."""
 
     def test_server_version(self):
-        """Server version should be a string."""
+        """Server version should use the Testerman 3.0.0 version."""
         version = Versions.getServerVersion()
         assert isinstance(version, str)
-        assert 'py3' in version.lower()
+        assert version == '3.0.0'
 
     def test_agent_controller_version(self):
         """Agent controller version should be a string."""

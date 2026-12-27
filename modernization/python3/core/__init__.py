@@ -10,7 +10,7 @@ This is part of the modernization effort to port Testerman to Python 3
 with a REST + WebSocket client interface and gRPC agent protocol.
 """
 
-__version__ = '1.4.8-py3.0'
+__version__ = '3.0.0'
 __author__ = 'Sebastien Lefevre'
 __license__ = 'GPL-2.0'
 

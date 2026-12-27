@@ -68,6 +68,7 @@ from services.websocket_events import EventManager, EventType
 from core.TestExecutableManager import TestExecutableManager
 from core.TestExecutableVersions import VersionManager
 from core.Versions import getServerVersion
+from te_profiles.errors import ProfileNotImplementedError
 
 
 # ============================================================================
@@ -170,23 +171,23 @@ class TestermanJobManager:
         self.lock = threading.RLock()
         self.document_root = cm.get('testerman.document_root')
         
-        # Calculate te_support_root path
+        # Calculate te_profiles_root path
         # __file__ is core/TestermanServer.py, so go up 2 levels to modernization/python3
         modernization_python3_root = os.path.dirname(os.path.dirname(__file__))
-        self.te_support_root = os.path.join(modernization_python3_root, 'te_support')
+        self.te_profiles_root = os.path.join(modernization_python3_root, 'te_profiles')
         
-        # Add te_support to sys.path for imports
-        if self.te_support_root not in sys.path:
-            sys.path.insert(0, self.te_support_root)
+        # Add te_profiles to sys.path for imports
+        if self.te_profiles_root not in sys.path:
+            sys.path.insert(0, self.te_profiles_root)
         
         # Create document root if needed
         os.makedirs(self.document_root, exist_ok=True)
         
-        # Validate te_support structure
-        if not os.path.exists(self.te_support_root):
-            logger.warning(f"te_support directory not found at {self.te_support_root}")
+        # Validate te_profiles structure
+        if not os.path.exists(self.te_profiles_root):
+            logger.warning(f"te_profiles directory not found at {self.te_profiles_root}")
         else:
-            logger.debug(f"te_support initialized at {self.te_support_root}")
+            logger.debug(f"te_profiles initialized at {self.te_profiles_root}")
         
         logger.info("JobManager initialized")
     
@@ -195,14 +196,15 @@ class TestermanJobManager:
         name: str,
         ats_source: str,
         parameters: Optional[Dict[str, Any]] = None,
-        username: str = 'testerman'
+        username: str = 'testerman',
+        ats_profile: Optional[str] = None
     ) -> str:
         """
         Submit a new ATS job.
         
         Process:
         1. Validate ATS source
-        2. Detect ATS version
+        2. Detect ATS profile
         3. Create job working directory
         4. Create TE from ATS
         5. Queue job for execution
@@ -212,17 +214,18 @@ class TestermanJobManager:
             ats_source: ATS source code
             parameters: Test parameters
             username: User submitting the job
+            ats_profile: Optional ATS source profile override
         
         Returns:
             job_id: The created job ID
         """
         with self.lock:
             # Step 1: Validate ATS
-            validation = self._validate_ats(ats_source)
+            validation = self._validate_ats(ats_source, ats_profile)
             if not validation['valid']:
                 raise ValueError(f"Invalid ATS: {', '.join(validation.get('errors', []))}")
             
-            language_api = validation.get('language_api', 'v3')
+            ats_profile = validation.get('ats_profile', 'python3')
             detected_metadata = validation.get('metadata', {})
             
             # Step 2: Generate job ID
@@ -242,7 +245,7 @@ class TestermanJobManager:
             
             # Step 4: Create TE from ATS
             try:
-                te_result = self._create_te(job_id, ats_source, ats_file, language_api)
+                te_result = self._create_te(job_id, ats_source, ats_file, ats_profile)
                 
                 # Store job metadata
                 with self.lock:
@@ -252,7 +255,7 @@ class TestermanJobManager:
                         'ats_file': ats_file,
                         'te_file': te_result['te_file'],
                         'te_egg': te_result['te_egg'],
-                        'language_api': language_api,
+                        'ats_profile': ats_profile,
                         'ats_metadata': detected_metadata,
                         'parameters': parameters or {},
                         'directory': job_dir,
@@ -265,10 +268,16 @@ class TestermanJobManager:
                 
                 return job_id
             
+            except ProfileNotImplementedError:
+                # A known profile without a generator is a validation failure,
+                # not a partially created job.
+                shutil.rmtree(job_dir, ignore_errors=True)
+                raise
             except Exception as e:
                 logger.error(f"Job {job_id}: Failed to create TE: {e}")
-                # Mark job as failed
-                self.jobs[job_id]['status'] = 'failed'
+                # Jobs are registered only after TE generation succeeds. Do not
+                # mask the original error by updating a missing job entry.
+                shutil.rmtree(job_dir, ignore_errors=True)
                 raise
     
     def _extract_metadata(self, ats_source: str) -> Optional[Dict[str, Any]]:
@@ -306,47 +315,72 @@ class TestermanJobManager:
             logger.warning(f"Failed to parse metadata JSON: {e}")
             return None
     
-    def _validate_ats(self, ats_source: str) -> Dict[str, Any]:
+    @staticmethod
+    def _has_metadata_section(ats_source: str) -> bool:
+        """Return whether an ATS source contains a metadata section."""
+        import re
+        return re.search(
+            r'^#\s*__METADATA__BEGIN__\s*\n(?:#.*\n)*#\s*__METADATA__END__',
+            ats_source,
+            re.MULTILINE,
+        ) is not None
+
+    def _validate_ats(self, ats_source: str, ats_profile: Optional[str] = None) -> Dict[str, Any]:
         """
         Validate ATS source code and extract metadata.
         
-        New validation model:
-        - Requires JSON metadata section at the beginning
-        - Metadata must contain a 'language_api' field (e.g. 'v3')
-        - If 'language_api' field is missing, defaults to 'v3'
-        - If no metadata is found, file is considered unsupported
+        The ATS source profile is selected by an explicit override, by the
+        ``ats_profile`` metadata field, or by legacy source identification. It
+        defaults to ``python3`` when neither is provided. A metadata section is
+        still required; legacy XML metadata is accepted for identification.
         """
         try:
             # Basic validation
             if not ats_source or not ats_source.strip():
                 return {
                     'valid': False,
-                    'language_api': None,
+                    'ats_profile': None,
                     'metadata': None,
                     'errors': ['ATS source is empty']
                 }
             
-            # Extract metadata
+            # JSON metadata is used by the Python 3 profile. Legacy ATS uses
+            # XML metadata, which is parsed for identification and ats info.
             metadata = self._extract_metadata(ats_source)
+            if metadata is None and self._has_metadata_section(ats_source):
+                from te_profiles.legacy.generator import TEGenerator as LegacyTEGenerator
+                if LegacyTEGenerator.matches(ats_source):
+                    metadata = LegacyTEGenerator.parse_metadata(ats_source)
             
             if metadata is None:
                 return {
                     'valid': False,
-                    'language_api': None,
+                    'ats_profile': None,
                     'metadata': None,
-                    'errors': ['No JSON metadata found. ATS file must contain __METADATA__BEGIN__ / __METADATA__END__ section with JSON format.']
+                    'errors': ['No metadata found. ATS file must contain a __METADATA__BEGIN__ / __METADATA__END__ section.']
                 }
             
-            # Get language API from metadata, default to 'v3'
-            language_api = metadata.get('language_api', 'v3')
-            if not isinstance(language_api, str):
-                language_api = f'v{language_api}'
+            # An explicit request takes precedence over ATS metadata. Otherwise,
+            # use the profile declared by the ATS, or identify legacy sources
+            # before applying the Python 3 default.
+            selected_profile = ats_profile or metadata.get('ats_profile')
+            if selected_profile is None:
+                from te_profiles.legacy.generator import TEGenerator as LegacyTEGenerator
+                selected_profile = 'legacy' if LegacyTEGenerator.matches(ats_source) else 'python3'
+            if selected_profile == 2:
+                selected_profile = 'legacy'
+            elif selected_profile == 3:
+                selected_profile = 'python3'
+            elif not isinstance(selected_profile, str):
+                selected_profile = f'v{selected_profile}'
             
-            logger.debug(f"Extracted ATS metadata: language_api={language_api}")
+            from te_profiles.metadata import normalize_metadata
+            metadata = normalize_metadata(metadata, selected_profile)
+            logger.debug(f"Extracted ATS metadata: ats_profile={selected_profile}")
             
             return {
                 'valid': True,
-                'language_api': language_api,
+                'ats_profile': selected_profile,
                 'metadata': metadata,
                 'errors': []
             }
@@ -354,7 +388,7 @@ class TestermanJobManager:
             logger.error(f"ATS validation error: {e}")
             return {
                 'valid': False,
-                'language_api': None,
+                'ats_profile': None,
                 'metadata': None,
                 'errors': [str(e)]
             }
@@ -363,7 +397,8 @@ class TestermanJobManager:
         self,
         ats_source: str,
         ats_name: str,
-        job_id: str
+        job_id: str,
+        ats_profile: Optional[str] = None
     ) -> str:
         """
         Build a Test Executable from ATS source without running it.
@@ -375,23 +410,25 @@ class TestermanJobManager:
             ats_source: ATS source code
             ats_name: Name for the ATS/TE
             job_id: Unique identifier for this TE build
+            ats_profile: Optional ATS source profile override
         
         Returns:
             Path to the generated egg file
         """
         with self.lock:
+            temp_dir = None
             try:
                 logger.debug(f"build_te() called: job_id={job_id}, ats_name={ats_name}")
                 logger.debug(f"ATS source size: {len(ats_source)} bytes")
                 
                 # Validate ATS
-                validation = self._validate_ats(ats_source)
+                validation = self._validate_ats(ats_source, ats_profile)
                 if not validation['valid']:
                     raise ValueError(f"Invalid ATS: {', '.join(validation.get('errors', []))}")
                 
-                language_api = validation.get('language_api', 'v3')
+                ats_profile = validation.get('ats_profile', 'python3')
                 detected_metadata = validation.get('metadata', {})
-                logger.info(f"TE {job_id}: Language API: {language_api}")
+                logger.info(f"TE {job_id}: ATS profile: {ats_profile}")
                 logger.debug(f"TE {job_id}: ATS metadata: {detected_metadata}")
                 
                 # Create temporary directory for TE
@@ -406,8 +443,8 @@ class TestermanJobManager:
                 logger.debug(f"TE {job_id}: Saved ATS source to {ats_file}")
                 
                 # Create TE from ATS
-                logger.info(f"TE {job_id}: Starting TE creation for language API {language_api}")
-                te_result = self._create_te(job_id, ats_source, ats_file, language_api)
+                logger.info(f"TE {job_id}: Starting TE creation for ATS profile {ats_profile}")
+                te_result = self._create_te(job_id, ats_source, ats_file, ats_profile)
                 
                 logger.info(f"TE {job_id}: Built successfully at {te_result['te_egg']}")
                 logger.debug(f"TE {job_id}: TE file: {te_result['te_file']}")
@@ -416,6 +453,8 @@ class TestermanJobManager:
             
             except Exception as e:
                 logger.error(f"Failed to build TE {job_id}: {e}")
+                if temp_dir is not None:
+                    shutil.rmtree(temp_dir, ignore_errors=True)
                 raise
     
     def _create_te(
@@ -423,13 +462,13 @@ class TestermanJobManager:
         job_id: str,
         ats_source: str,
         ats_file: str,
-        version: str
+        ats_profile: str
     ) -> Dict[str, str]:
         """
-        Dispatcher to version-specific TE builders.
+        Generate a TE using the generator for an ATS source profile.
         
-        Delegates TE creation to the appropriate language API version builder.
-        Each version has its own builder in te_support/vX/builder.py
+        Each ATS profile has its own generator in te_profiles/<profile>/.
+        The generated TE itself remains an opaque executable artifact.
         
         @type  job_id: str
         @param job_id: unique job identifier
@@ -437,56 +476,54 @@ class TestermanJobManager:
         @param ats_source: the ATS source code
         @type  ats_file: str
         @param ats_file: path to the ATS source file
-        @type  version: str
-        @param version: language API version (e.g., 'v3')
+        @type  ats_profile: str
+        @param ats_profile: ATS source profile (e.g., 'python3')
         
         @rtype: dict
         @returns: dict with 'te_file' and 'te_egg' paths
         """
         try:
-            # Get the builder for this version
-            builder_module = self._get_version_builder(version)
-            builder = builder_module.TeBuilder(self.te_support_root)
+            generator_module = self._get_profile_generator(ats_profile)
+            generator = generator_module.TEGenerator(self.te_profiles_root)
             
-            # Delegate to version-specific builder
-            return builder.create_te(job_id, ats_source, ats_file, version)
+            # Delegate to the profile-specific generator
+            return generator.create_te(job_id, ats_source, ats_file, ats_profile)
         
         except Exception as e:
             logger.error(f"Job {job_id}: Failed to create TE: {e}")
             raise
     
-    def _get_version_builder(self, version: str):
+    def _get_profile_generator(self, ats_profile: str):
         """
-        Get the builder module for a specific language API version.
+        Get the TE generator module for an ATS source profile.
         
-        @type  version: str
-        @param version: language API version (e.g., 'v3')
+        @type  ats_profile: str
+        @param ats_profile: ATS source profile (e.g., 'python3')
         
         @rtype: module
-        @returns: the builder module for the version
+        @returns: the generator module for the profile
         """
-        supported_versions = {
-            'v3': 'v3',
-            # Future versions can be added here: 'v2': 'v2', 'v4': 'v4'
+        supported_profiles = {
+            'python3': 'python3',
+            'legacy': 'legacy',
         }
         
-        if version not in supported_versions:
-            raise ValueError(f"Unsupported language API version: {version}")
+        if ats_profile not in supported_profiles:
+            raise ValueError(f"Unsupported ATS profile: {ats_profile}")
         
         try:
-            # Import the version-specific builder module
-            # The te_support directory is already in sys.path from __init__
-            version_path = supported_versions[version]
+            profile_path = supported_profiles[ats_profile]
             
-            # Use importlib for dynamic import to avoid path issues
+            # Import through the package so profile names cannot collide with
+            # top-level modules on sys.path.
             import importlib
-            builder_module = importlib.import_module(f'{version_path}.builder')
+            generator_module = importlib.import_module(f'te_profiles.{profile_path}.generator')
             
-            logger.debug(f"Loaded builder for version {version}")
-            return builder_module
+            logger.debug(f"Loaded generator for ATS profile {ats_profile}")
+            return generator_module
         
         except ImportError as e:
-            raise ImportError(f"Failed to load builder for version {version}: {e}")
+            raise ImportError(f"Failed to load generator for ATS profile {ats_profile}: {e}")
     
     def get_job_status(self, job_id: str) -> Dict[str, Any]:
         """Get job status and details"""
@@ -571,7 +608,6 @@ def main():
     global logger
     
     import argparse
-    import uvicorn
     
     # Parse command line arguments
     parser = argparse.ArgumentParser(
@@ -593,6 +629,7 @@ Examples:
     parser.add_argument('--verbose', '-v', action='store_true',
                        help='Enable verbose debug logging')
     parser.add_argument('--version', action='version',
+                       version=f"testerman-server {getServerVersion()}",
                        help='Show version and exit')
     
     args = parser.parse_args()
@@ -612,6 +649,9 @@ Examples:
     logger.info(f"Job working directory: {cm.get('testerman.document_root')}")
     
     try:
+        # Import lazily so --version also works without the server dependencies.
+        import uvicorn
+
         # Run with Uvicorn
         uvicorn.run(
             app,

@@ -8,6 +8,10 @@ fastapi>=0.100.0
 uvicorn[standard]>=0.24.0
 pydantic>=2.0.0
 
+# ATS profile metadata and TE generation
+PyYAML>=6.0
+jinja2>=3.0
+
 # HTTP & Web
 httpx>=0.24.0
 websockets>=11.0

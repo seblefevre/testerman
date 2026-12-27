@@ -27,6 +27,7 @@ from datetime import datetime
 from enum import Enum
 
 from core import Versions, Tools, ConfigManager, CounterManager
+from te_profiles.errors import ProfileNotImplementedError
 from services.websocket_events import (
     EventManager,
     EventType,
@@ -81,7 +82,7 @@ class ApiResponse(BaseModel):
         json_schema_extra = {
             "example": {
                 "status": 200,
-                "data": {"version": "1.4.8"},
+                "data": {"version": "3.0.0"},
                 "message": "Success"
             }
         }
@@ -103,13 +104,14 @@ class SessionVariable(BaseModel):
 
 
 class JobRequest(BaseModel):
-    """Request to schedule an ATS/campaign"""
+    """Request to schedule an ATS/campaign or build a TE"""
     source: str = Field(..., description="ATS or campaign source code (UTF-8)")
     job_id: str = Field(..., description="Friendly identifier/job label")
     username: str = Field(default="api", description="Username initiating the job")
     start_at: Optional[float] = Field(None, description="Unix timestamp for start time (None = immediate)")
     session: Optional[List[SessionVariable]] = Field(None, description="Initial session variables")
     groups: Optional[List[str]] = Field(None, description="Test groups to execute")
+    ats_profile: Optional[str] = Field(None, description="ATS source profile override")
 
 
 class AtsInfoRequest(BaseModel):
@@ -167,6 +169,15 @@ def create_response(
         message=message or ("Success" if status < 400 else "Error"),
         error=error
     )
+
+
+def _sort_keys(value: Any) -> Any:
+    """Return dictionaries with their keys sorted recursively."""
+    if isinstance(value, dict):
+        return {key: _sort_keys(value[key]) for key in sorted(value)}
+    if isinstance(value, list):
+        return [_sort_keys(item) for item in value]
+    return value
 
 
 def decompress_if_needed(content: bytes) -> str:
@@ -440,7 +451,8 @@ async def schedule_ats(request: JobRequest) -> ApiResponse:
             name=request.job_id,
             ats_source=request.source,
             parameters=None,
-            username=request.username
+            username=request.username,
+            ats_profile=request.ats_profile
         )
         
         job_uri = f"ats:/{job_id}"
@@ -455,6 +467,8 @@ async def schedule_ats(request: JobRequest) -> ApiResponse:
             },
             message="Job scheduled successfully"
         )
+    except ProfileNotImplementedError as e:
+        raise HTTPException(status_code=501, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
@@ -499,19 +513,18 @@ async def schedule_campaign(request: JobRequest) -> ApiResponse:
 @app.post("/api/v1/jobs/info", tags=["Jobs"], response_model=ApiResponse)
 async def ats_info(request: AtsInfoRequest) -> ApiResponse:
     """
-    Get information about an ATS file (version, metadata).
+    Get information about an ATS file (profile, metadata).
     
-    Analyzes the ATS source to extract metadata and determine which
-    language API version it targets.
+    Analyzes the ATS source to extract metadata and determine its ATS profile.
     
     Args:
         request: Job request with ATS source
     
     Returns:
-        Version information and ATS metadata
+        ATS profile and metadata
     
     Raises:
-        HTTPException: If ATS is invalid or version cannot be determined
+        HTTPException: If ATS is invalid or its profile cannot be determined
     """
     try:
         logger.info("ATS info request received")
@@ -538,7 +551,8 @@ async def ats_info(request: AtsInfoRequest) -> ApiResponse:
         return create_response(
             status=200,
             data={
-                "metadata": validation.get('metadata', {}),
+                "ats_profile": validation.get('ats_profile'),
+                "metadata": _sort_keys(validation.get('metadata', {})),
             },
             message="ATS info retrieved"
         )
@@ -555,11 +569,11 @@ async def build_te(request: JobRequest) -> ApiResponse:
     """
     Build a Test Executable (TE) from an ATS source.
     
-    Takes ATS source code and builds it into an egg file using the appropriate
-    language API version. Returns the egg file as binary data.
+    Takes ATS source code and builds it into an egg file using the generator
+    for the selected ATS source profile. Returns the egg file as binary data.
     
     Args:
-        request: Job request with ATS source and name
+        request: Job request with ATS source, name, and optional profile override
     
     Returns:
         Egg file content (base64 encoded) and metadata
@@ -584,13 +598,14 @@ async def build_te(request: JobRequest) -> ApiResponse:
         job_manager = app.state.job_manager
         logger.debug(f"Job manager initialized: {type(job_manager).__name__}")
         
-        # Build the TE (this uses the version-specific builder dispatcher)
+        # Build the TE using the generator for the selected ATS profile
         try:
             logger.info(f"Starting TE build for: {request.job_id}")
             egg_path = job_manager.build_te(
                 ats_source=request.source,
                 ats_name=request.job_id,
-                job_id=request.job_id
+                job_id=request.job_id,
+                ats_profile=request.ats_profile
             )
             
             logger.info(f"TE built successfully: {egg_path}")
@@ -616,10 +631,14 @@ async def build_te(request: JobRequest) -> ApiResponse:
                 message="Test Executable built successfully"
             )
         
+        except ProfileNotImplementedError:
+            raise
         except Exception as e:
             logger.exception(f"Error building TE: {e}")
             raise
     
+    except ProfileNotImplementedError as e:
+        raise HTTPException(status_code=501, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
@@ -667,6 +686,7 @@ async def list_jobs(
                 'status': job_status,
                 'created_at': job_info.get('created_at'),
                 'username': job_info.get('username', 'unknown'),
+                'ats_profile': job_info.get('ats_profile'),
             })
         
         return create_response(
@@ -712,6 +732,7 @@ async def get_job_info(job_id: str) -> ApiResponse:
                 "te_file": job_info.get('te_file'),
                 "te_egg": job_info.get('te_egg'),
                 "username": job_info.get('username'),
+                "ats_profile": job_info.get('ats_profile'),
             },
             message="Job information retrieved"
         )

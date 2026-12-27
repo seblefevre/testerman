@@ -141,8 +141,8 @@ docker --version
 
 ## Next: Submit Your First Job
 
-See [CLI_USAGE.md](CLI_USAGE.md) for examples on submitting test jobs.
+See [CLI tools](docs/cli-tools.md) and [Getting started with the CLI](docs/GETTING_STARTED_PHASE4.md) for examples on submitting test jobs.
 
 ---
 
-**More information**: See [DOCKER.md](DOCKER.md) and [SETUP.md](SETUP.md)
+**More information**: See [Docker guide](docs/DOCKER.md), [Setup guide](docs/SETUP.md), and the [documentation index](docs/README.md).

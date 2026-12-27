@@ -19,7 +19,7 @@ Testerman server and protocol version information - Python 3 port.
 """
 
 #: Main TS implementation version
-TESTERMAN_SERVER_VERSION = '1.4.8-py3.0'
+TESTERMAN_SERVER_VERSION = '3.0.0'
 
 #: Main TACS implementation version
 TESTERMAN_AGENT_CONTROLLER_VERSION = '1.4.0-py3.0'
