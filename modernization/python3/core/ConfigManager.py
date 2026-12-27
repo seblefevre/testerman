@@ -111,8 +111,7 @@ class ConfigManager:
                 f"Unsupported type for persistent variable {key}: {type(default)}"
             )
 
-        self._mutex.acquire()
-        try:
+        with self._mutex:
             self._persistent[key] = {
                 'default': default,
                 'user_xform': user_xform,
@@ -122,8 +121,6 @@ class ConfigManager:
                 'user_value': None,
                 'actual_value': None,
             }
-        finally:
-            self._mutex.release()
 
     def set_user(
         self,
@@ -148,8 +145,7 @@ class ConfigManager:
         if value is None:
             return
 
-        self._mutex.acquire()
-        try:
+        with self._mutex:
             if key not in self._persistent and autoRegister:
                 self.register(key, value)
 
@@ -172,17 +168,12 @@ class ConfigManager:
                     spec['actual_value'] = spec['actual_xform'](transformed)
                 except Exception as e:
                     raise TransformException(f"Transform failed for {key}: {e}")
-        finally:
-            self._mutex.release()
 
     def reset_user(self, key: str) -> None:
         """Reset a user-provided value, reverting to default."""
-        self._mutex.acquire()
-        try:
+        with self._mutex:
             if key in self._persistent:
                 self._persistent[key]['user_value'] = None
-        finally:
-            self._mutex.release()
 
     def set_actual(self, key: str, value: Any) -> None:
         """
@@ -193,12 +184,9 @@ class ConfigManager:
             key: Configuration key.
             value: New actual value.
         """
-        self._mutex.acquire()
-        try:
+        with self._mutex:
             if key in self._persistent:
                 self._persistent[key]['actual_value'] = value
-        finally:
-            self._mutex.release()
 
     def get(self, key: str, defaultValue: Any = None) -> Any:
         """
@@ -212,8 +200,7 @@ class ConfigManager:
         Returns:
             The configuration value or defaultValue if not found.
         """
-        self._mutex.acquire()
-        try:
+        with self._mutex:
             # Check persistent first
             if key in self._persistent:
                 spec = self._persistent[key]
@@ -229,26 +216,18 @@ class ConfigManager:
             
             # Return fallback
             return defaultValue
-        finally:
-            self._mutex.release()
 
     # Transient value management
 
     def set_transient(self, key: str, value: Any) -> None:
         """Set a transient (memory-only) variable."""
-        self._mutex.acquire()
-        try:
+        with self._mutex:
             self._transient[key] = value
-        finally:
-            self._mutex.release()
 
     def get_transient(self, key: str, defaultValue: Any = None) -> Any:
         """Get a transient variable."""
-        self._mutex.acquire()
-        try:
+        with self._mutex:
             return self._transient.get(key, defaultValue)
-        finally:
-            self._mutex.release()
     
     def exists(self, key: str) -> bool:
         """
@@ -260,11 +239,8 @@ class ConfigManager:
         Returns:
             True if key is registered (persistent or transient), False otherwise.
         """
-        self._mutex.acquire()
-        try:
+        with self._mutex:
             return key in self._persistent or key in self._transient
-        finally:
-            self._mutex.release()
     
     def set(self, key: str, value: Any) -> None:
         """
@@ -277,16 +253,13 @@ class ConfigManager:
             key: Configuration key.
             value: Value to set.
         """
-        self._mutex.acquire()
-        try:
+        with self._mutex:
             if key in self._persistent:
                 # Set actual value for persistent variable
                 self._persistent[key]['actual_value'] = value
             else:
                 # Treat as transient
                 self._transient[key] = value
-        finally:
-            self._mutex.release()
     
     @property
     def _config(self) -> Dict[str, Any]:
@@ -296,8 +269,7 @@ class ConfigManager:
         Returns:
             Dictionary of all configuration key/value pairs.
         """
-        self._mutex.acquire()
-        try:
+        with self._mutex:
             result = {}
             # Add persistent variables
             for key, spec in self._persistent.items():
@@ -310,8 +282,6 @@ class ConfigManager:
             # Add transient variables
             result.update(self._transient)
             return result
-        finally:
-            self._mutex.release()
 
 
 # Singleton accessor
@@ -320,12 +290,9 @@ def instance() -> ConfigManager:
     """Get or create the global ConfigManager instance."""
     global _config_instance
     if _config_instance is None:
-        _config_lock.acquire()
-        try:
+        with _config_lock:
             if _config_instance is None:
                 _config_instance = ConfigManager()
-        finally:
-            _config_lock.release()
     return _config_instance
 
 

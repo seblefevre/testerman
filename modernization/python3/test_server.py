@@ -34,8 +34,6 @@ def test_imports() -> bool:
     modules = [
         ('core.ConfigManager', 'ConfigManager, instance'),
         ('core.Versions', 'getServerVersion'),
-        ('core.TestExecutableManager', 'TestExecutableManager'),
-        ('core.TestExecutableVersions', 'VersionManager'),
         ('services.job_scheduler', 'JobScheduler, JobStatus'),
         ('services.log_streamer', 'LogStreamer'),
         ('services.rest_api', 'app'),

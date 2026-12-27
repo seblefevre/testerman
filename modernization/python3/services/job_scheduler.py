@@ -46,6 +46,7 @@ class JobStatus(str, Enum):
     COMPLETED = "completed"
     FAILED = "failed"
     STOPPED = "stopped"
+    CANCELLED = "cancelled"
 
 
 @dataclass
@@ -84,6 +85,38 @@ class JobInfo:
             "error_message": self.error_message,
             "progress": self._calculate_progress(),
         }
+
+    def to_record(self) -> Dict[str, Any]:
+        """Return all fields needed to restore this job after a restart."""
+        record = self.to_dict()
+        record.update({
+            "scheduled_at": self.scheduled_at,
+            "logs": self.logs,
+            "start_delay": self.start_delay,
+        })
+        return record
+
+    @classmethod
+    def from_record(cls, record: Dict[str, Any]) -> 'JobInfo':
+        """Restore a job from its persisted dictionary representation."""
+        status = record.get("status", JobStatus.QUEUED.value)
+        if not isinstance(status, JobStatus):
+            status = JobStatus(status)
+        return cls(
+            job_id=record["job_id"],
+            source=record.get("source", record.get("ats_source", "")),
+            username=record.get("username", "api"),
+            status=status,
+            created_at=record.get("created_at", datetime.now().timestamp()),
+            started_at=record.get("started_at"),
+            completed_at=record.get("completed_at"),
+            test_cases=list(record.get("test_cases", [])),
+            verdicts=dict(record.get("verdicts", {})),
+            logs=list(record.get("logs", [])),
+            error_message=record.get("error_message"),
+            scheduled_at=record.get("scheduled_at"),
+            start_delay=record.get("start_delay", 0.0),
+        )
     
     def _calculate_progress(self) -> int:
         """Calculate job progress percentage"""
@@ -108,14 +141,22 @@ class JobScheduler:
     _instance: Optional['JobScheduler'] = None
     _lock = asyncio.Lock()
     
-    def __new__(cls):
+    def __new__(cls, queue_store=None, on_change=None):
+        # A configured scheduler belongs to one job manager. Keep the
+        # no-argument constructor as the singleton used by standalone users.
+        if queue_store is not None or on_change is not None:
+            instance = super().__new__(cls)
+            instance._initialized = False
+            return instance
         if cls._instance is None:
             cls._instance = super().__new__(cls)
             cls._instance._initialized = False
         return cls._instance
     
-    def __init__(self):
+    def __init__(self, queue_store=None, on_change=None):
         if self._initialized:
+            if queue_store is not None:
+                self.configure_queue_store(queue_store, on_change)
             return
         
         self._initialized = True
@@ -124,6 +165,8 @@ class JobScheduler:
         self.running = True
         self._execution_task: Optional[asyncio.Task] = None
         self.event_manager = EventManager.instance()
+        self.queue_store = queue_store
+        self.on_change = on_change
         
         # Mock test cases and verdicts for simulation
         self.mock_test_cases = [
@@ -134,6 +177,9 @@ class JobScheduler:
             "test.cleanup",
         ]
         self.mock_verdicts = ["PASS", "PASS", "FAIL", "PASS", "PASS"]
+
+        if queue_store is not None:
+            self._load_persisted_jobs()
     
     @classmethod
     def instance(cls) -> 'JobScheduler':
@@ -141,6 +187,133 @@ class JobScheduler:
         if cls._instance is None:
             cls._instance = cls()
         return cls._instance
+
+    def configure_queue_store(self, queue_store, on_change=None) -> None:
+        """Use a shared SQLite store and notify the job manager of changes."""
+        self.queue_store = queue_store
+        self.on_change = on_change
+        self._load_persisted_jobs()
+
+    def _load_persisted_jobs(self) -> None:
+        """Reload scheduler jobs and restore jobs waiting to run."""
+        self.jobs = {}
+        self.job_queue = asyncio.Queue()
+        if self.queue_store is None:
+            return
+        for job_id, record in self.queue_store.load_all().items():
+            self.jobs[job_id] = JobInfo.from_record(record)
+            if self.jobs[job_id].status == JobStatus.QUEUED:
+                self.job_queue.put_nowait(job_id)
+
+    def _get_job(self, job_id: str) -> Optional[JobInfo]:
+        """Get a job, loading it from SQLite if necessary."""
+        job = self.jobs.get(job_id)
+        if job is None and self.queue_store is not None:
+            record = self.queue_store.get(job_id)
+            if record is not None:
+                job = JobInfo.from_record(record)
+                self.jobs[job_id] = job
+        return job
+
+    def _persist_job(self, job: JobInfo) -> None:
+        """Write a scheduler mutation before publishing its event."""
+        if self.queue_store is not None and self.jobs.get(job.job_id) is not job:
+            # A job deleted while executing must not be recreated by a later
+            # status update from its old execution task.
+            return
+        record = self.queue_store.get(job.job_id) if self.queue_store else {}
+        record = dict(record or {})
+        record.update(job.to_record())
+        record["job_id"] = job.job_id
+        if self.queue_store is not None:
+            self.queue_store.save(job.job_id, record)
+            record = self.queue_store.get(job.job_id)
+        if self.on_change is not None:
+            self.on_change(job.job_id, record)
+
+    def _remove_from_queue(self, job_id: str) -> None:
+        """Remove a job ID from the in-memory execution queue."""
+        remaining = []
+        while not self.job_queue.empty():
+            queued_id = self.job_queue.get_nowait()
+            if queued_id != job_id:
+                remaining.append(queued_id)
+        for queued_id in remaining:
+            self.job_queue.put_nowait(queued_id)
+
+    def register_job(
+        self,
+        job_id: str,
+        source: str,
+        username: str = "api",
+        start_at: Optional[float] = None,
+        enqueue: bool = True,
+    ) -> JobInfo:
+        """Register a job and optionally add it to the execution queue."""
+        existing = self.queue_store.get(job_id) if self.queue_store else None
+        job = JobInfo(
+            job_id=job_id,
+            source=source,
+            username=username,
+            created_at=(existing or {}).get("created_at", datetime.now().timestamp()),
+            scheduled_at=start_at or datetime.now().timestamp(),
+            test_cases=self.mock_test_cases.copy(),
+        )
+        self.jobs[job_id] = job
+        self._persist_job(job)
+        if enqueue:
+            self.job_queue.put_nowait(job_id)
+        return job
+
+    def sync_job(self, job_id: str, record: Dict[str, Any]) -> None:
+        """Mirror and persist a manager-side state change."""
+        record = dict(record)
+        job = self.jobs.get(job_id)
+        if job is not None:
+            current = job.to_record()
+        elif self.queue_store is not None:
+            current = self.queue_store.get(job_id) or {}
+        else:
+            current = {}
+        current.update(record)
+        current["job_id"] = job_id
+        if "ats_source" in record and "source" not in record:
+            current["source"] = record["ats_source"]
+        updated = JobInfo.from_record(current)
+        if job is None:
+            job = updated
+            self.jobs[job_id] = job
+        else:
+            for name in (
+                "source", "username", "status", "created_at", "started_at",
+                "completed_at", "test_cases", "verdicts", "logs",
+                "error_message", "scheduled_at", "start_delay",
+            ):
+                setattr(job, name, getattr(updated, name))
+        if not job.test_cases:
+            job.test_cases = self.mock_test_cases.copy()
+        self._persist_job(job)
+        if job.status in (
+            JobStatus.STOPPED, JobStatus.COMPLETED, JobStatus.FAILED,
+            JobStatus.CANCELLED,
+        ):
+            self._remove_from_queue(job_id)
+
+    def enqueue_job(self, job_id: str) -> None:
+        """Add a queued job to the in-memory execution queue."""
+        job = self._get_job(job_id)
+        if job is not None and job.status == JobStatus.QUEUED:
+            self.job_queue.put_nowait(job_id)
+
+    def delete_job(self, job_id: str, persist: bool = True) -> bool:
+        """Delete a scheduler job and, by default, its persistent record."""
+        existed = self.jobs.pop(job_id, None) is not None
+        if self.queue_store is not None and persist:
+            existed = self.queue_store.delete(job_id) or existed
+        self._remove_from_queue(job_id)
+        if self.on_change is not None:
+            self.on_change(job_id, None)
+        return existed
     
     async def schedule_job(
         self,
@@ -162,16 +335,14 @@ class JobScheduler:
         # Generate unique job ID
         job_id = f"job-{uuid.uuid4().hex[:8]}"
         
-        # Create job info
-        job = JobInfo(
-            job_id=job_id,
-            source=source,
+        # Persist the new job before publishing its queued event.
+        self.register_job(
+            job_id,
+            source,
             username=username,
-            scheduled_at=start_at or datetime.now().timestamp(),
-            test_cases=self.mock_test_cases.copy(),
+            start_at=start_at,
+            enqueue=False,
         )
-        
-        self.jobs[job_id] = job
         
         # Publish queued event
         await publish_job_event(
@@ -200,7 +371,7 @@ class JobScheduler:
         Returns:
             JobInfo or None if not found
         """
-        return self.jobs.get(job_id)
+        return self._get_job(job_id)
     
     async def pause_job(self, job_id: str) -> bool:
         """
@@ -212,11 +383,12 @@ class JobScheduler:
         Returns:
             True if paused successfully, False otherwise
         """
-        job = self.jobs.get(job_id)
+        job = self._get_job(job_id)
         if not job or job.status != JobStatus.RUNNING:
             return False
         
         job.status = JobStatus.PAUSED
+        self._persist_job(job)
         
         # Publish paused event
         await publish_job_event(
@@ -238,11 +410,12 @@ class JobScheduler:
         Returns:
             True if resumed successfully, False otherwise
         """
-        job = self.jobs.get(job_id)
+        job = self._get_job(job_id)
         if not job or job.status != JobStatus.PAUSED:
             return False
         
         job.status = JobStatus.RUNNING
+        self._persist_job(job)
         
         # Publish resumed event
         await publish_job_event(
@@ -264,12 +437,14 @@ class JobScheduler:
         Returns:
             True if stopped successfully, False otherwise
         """
-        job = self.jobs.get(job_id)
+        job = self._get_job(job_id)
         if not job or job.status not in (JobStatus.QUEUED, JobStatus.RUNNING, JobStatus.PAUSED):
             return False
         
         job.status = JobStatus.STOPPED
         job.completed_at = datetime.now().timestamp()
+        self._persist_job(job)
+        self._remove_from_queue(job_id)
         
         # Publish stopped event
         await publish_job_event(
@@ -359,7 +534,7 @@ class JobScheduler:
         Args:
             job_id: Job ID to execute
         """
-        job = self.jobs.get(job_id)
+        job = self._get_job(job_id)
         if not job:
             logger.warning(f"Job '{job_id}' not found")
             return
@@ -377,6 +552,7 @@ class JobScheduler:
             # Update status to running
             job.status = JobStatus.RUNNING
             job.started_at = datetime.now().timestamp()
+            self._persist_job(job)
             
             # Publish running event
             await publish_job_event(
@@ -419,6 +595,7 @@ class JobScheduler:
                 # Generate verdict
                 verdict = self.mock_verdicts[i % len(self.mock_verdicts)]
                 job.verdicts[test_case] = verdict
+                self._persist_job(job)
                 
                 # Publish verdict event
                 verdict_event_type = {
@@ -458,6 +635,8 @@ class JobScheduler:
             if has_failed:
                 job.status = JobStatus.FAILED
                 job.error_message = "One or more test cases failed"
+                job.completed_at = datetime.now().timestamp()
+                self._persist_job(job)
                 
                 # Publish failed event
                 await publish_job_event(
@@ -474,6 +653,8 @@ class JobScheduler:
                 logger.error(f"Job '{job_id}' execution failed")
             else:
                 job.status = JobStatus.COMPLETED
+                job.completed_at = datetime.now().timestamp()
+                self._persist_job(job)
                 
                 # Publish completed event
                 await publish_job_event(
@@ -488,14 +669,13 @@ class JobScheduler:
                 )
                 
                 logger.info(f"Job '{job_id}' execution completed successfully")
-            
-            job.completed_at = datetime.now().timestamp()
         
         except Exception as e:
             logger.exception(f"Error executing job '{job_id}': {e}")
             job.status = JobStatus.FAILED
             job.error_message = str(e)
             job.completed_at = datetime.now().timestamp()
+            self._persist_job(job)
             
             # Publish failed event
             await publish_job_event(

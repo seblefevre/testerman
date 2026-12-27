@@ -7,21 +7,32 @@ import threading
 import pytest
 from fastapi.testclient import TestClient
 
+from core.JobQueueStore import JobQueueStore
 from core.TestermanServer import TestermanJobManager
+from services.job_scheduler import JobScheduler, JobStatus
 from te_profiles.errors import ProfileNotImplementedError
 from te_profiles.legacy.generator import TEGenerator as LegacyTEGenerator
 from te_profiles.profile import get_profile_manager
 from te_profiles.python3 import __version__ as python3_profile_version
+from te_profiles.ttcn3.generator import TEGenerator as Ttcn3TEGenerator
 
 
 PROFILES_ROOT = Path(__file__).parents[2] / "te_profiles"
 
 
-def make_manager():
+def make_manager(tmp_path=None):
     manager = object.__new__(TestermanJobManager)
     manager.te_profiles_root = str(PROFILES_ROOT)
     manager.lock = threading.RLock()
     manager.jobs = {}
+    manager.scheduler = JobScheduler()
+    if tmp_path is not None:
+        manager.var_root = str(tmp_path)
+        manager.queue_store = JobQueueStore(str(tmp_path / "queue.sqlite"))
+        manager.jobs = manager.queue_store.load_all()
+        manager.scheduler.configure_queue_store(
+            manager.queue_store, manager._on_scheduler_job_change
+        )
     return manager
 
 
@@ -48,6 +59,21 @@ def test_profile_metadata_versions():
     assert manager.get_profile("python3")["version"] == "1.0.0"
     assert manager.get_profile("legacy")["version"] == "1.0.0"
     assert manager.get_profile("legacy")["implemented"] is False
+    assert manager.get_profile("ttcn3")["version"] == "1.0.0"
+    assert manager.get_profile("ttcn3")["implemented"] is False
+
+
+def test_ttcn3_profile_is_registered_but_not_implemented():
+    manager = make_manager()
+    source = "module Example { testcase TC_Example {} }"
+
+    validation = manager._validate_ats(source, "ttcn3")
+    assert not validation["valid"]
+    assert "No metadata found" in validation["errors"][0]
+
+    with pytest.raises(ProfileNotImplementedError) as error:
+        Ttcn3TEGenerator(str(PROFILES_ROOT)).create_te("job", source, "source.ats")
+    assert str(error.value) == "This profile is not implemented yet"
 
 
 def test_legacy_detection_matches_original_ats_samples():
@@ -175,6 +201,148 @@ def test_rest_version_is_3_0_0():
 
     assert response.status_code == 200
     assert response.json()["server_version"] == "3.0.0"
+
+
+def test_job_queue_persists_create_update_reload_and_delete(tmp_path):
+    manager = make_manager(tmp_path)
+    job = {
+        "name": "persisted",
+        "status": "queued",
+        "created_at": 1.0,
+        "ats_profile": "python3",
+        "username": "test",
+    }
+    manager.queue_store.save("job-persisted", job)
+    manager.jobs["job-persisted"] = manager.queue_store.get("job-persisted")
+
+    assert manager.update_job_status("job-persisted", "running")
+    reloaded = make_manager(tmp_path)
+    assert reloaded.jobs["job-persisted"]["status"] == "running"
+
+    assert reloaded.cancel_job("job-persisted")
+    assert make_manager(tmp_path).jobs["job-persisted"]["status"] == "stopped"
+    assert reloaded.delete_job("job-persisted")
+    assert make_manager(tmp_path).jobs == {}
+
+
+def test_latest_job_id_uses_submission_order_and_skips_deleted_jobs(tmp_path):
+    from services.rest_api import app
+
+    manager = make_manager(tmp_path)
+    manager.jobs = {
+        "job-old": {"name": "old", "status": "queued", "created_at": 1.0},
+        "job-new": {"name": "new", "status": "queued", "created_at": 2.0},
+    }
+    app.state.job_manager = manager
+    client = TestClient(app)
+
+    response = client.get("/api/v1/jobs/latest")
+    assert response.status_code == 200
+    assert response.json()["data"]["job_id"] == "job-new"
+
+    response = client.post("/api/v1/jobs/latest/cancel")
+    assert response.status_code == 200
+    assert response.json()["data"]["job_id"] == "job-new"
+
+    response = client.delete("/api/v1/jobs/latest")
+    assert response.status_code == 200
+    assert response.json()["data"]["job_id"] == "job-new"
+
+    response = client.get("/api/v1/jobs/latest")
+    assert response.status_code == 200
+    assert response.json()["data"]["job_id"] == "job-old"
+
+    response = client.delete("/api/v1/jobs/latest")
+    assert response.status_code == 200
+    response = client.get("/api/v1/jobs/latest")
+    assert response.status_code == 404
+
+
+def test_rest_cancels_queued_job(tmp_path):
+    from services.rest_api import app
+
+    manager = make_manager(tmp_path)
+    manager.jobs["job-queued"] = {"name": "queued", "status": "queued"}
+    manager.queue_store.save("job-queued", manager.jobs["job-queued"], 1.0)
+    app.state.job_manager = manager
+    client = TestClient(app)
+
+    response = client.post("/api/v1/jobs/job-queued/cancel")
+
+    assert response.status_code == 200
+    assert response.json()["data"] == {"job_id": "job-queued", "status": "stopped"}
+    assert manager.jobs["job-queued"]["status"] == "stopped"
+
+    response = client.get("/api/v1/jobs/job-queued")
+    assert response.status_code == 200
+    assert response.json()["data"]["status"] == "stopped"
+
+    response = client.post("/api/v1/jobs/job-queued/cancel")
+    assert response.status_code == 409
+
+    response = client.post("/api/v1/jobs/job-missing/cancel")
+    assert response.status_code == 404
+
+    reloaded = make_manager(tmp_path)
+    assert reloaded.jobs["job-queued"]["status"] == "stopped"
+
+    response = client.delete("/api/v1/jobs/job-queued")
+    assert response.status_code == 200
+    assert "job-queued" not in manager.jobs
+    assert make_manager(tmp_path).jobs == {}
+
+
+def test_scheduler_persists_state_changes_and_reloads_queue(tmp_path):
+    store = JobQueueStore(str(tmp_path / "queue.sqlite"))
+    scheduler = JobScheduler(queue_store=store)
+
+    job_id = scheduler.register_job("job-scheduler", "source", enqueue=False)
+    scheduler.enqueue_job(job_id.job_id)
+    assert store.get(job_id.job_id)["status"] == "queued"
+
+    job_id.status = JobStatus.RUNNING
+    scheduler._persist_job(job_id)
+    assert store.get(job_id.job_id)["status"] == "running"
+
+    job_id.status = JobStatus.PAUSED
+    scheduler._persist_job(job_id)
+    reloaded = JobScheduler(queue_store=JobQueueStore(str(tmp_path / "queue.sqlite")))
+    assert reloaded.jobs[job_id.job_id].status == JobStatus.PAUSED
+    assert reloaded.job_queue.empty()
+
+    assert reloaded.delete_job(job_id.job_id)
+    assert JobQueueStore(str(tmp_path / "queue.sqlite")).get(job_id.job_id) is None
+
+
+@pytest.mark.asyncio
+async def test_scheduler_pause_resume_and_stop_are_persisted(tmp_path):
+    store = JobQueueStore(str(tmp_path / "queue.sqlite"))
+    scheduler = JobScheduler(queue_store=store)
+    job = scheduler.register_job("job-async", "source", enqueue=False)
+    job.status = JobStatus.RUNNING
+    scheduler._persist_job(job)
+
+    assert await scheduler.pause_job(job.job_id)
+    assert store.get(job.job_id)["status"] == "paused"
+    assert await scheduler.resume_job(job.job_id)
+    assert store.get(job.job_id)["status"] == "running"
+    assert await scheduler.stop_job(job.job_id)
+    assert store.get(job.job_id)["status"] == "stopped"
+
+
+def test_manager_uses_var_root_for_queue_database(tmp_path):
+    class Config:
+        def get(self, key):
+            return {
+                "testerman.document_root": str(tmp_path / "documents"),
+                "testerman.var_root": str(tmp_path / "var"),
+            }[key]
+
+    manager = TestermanJobManager(Config())
+
+    assert manager.queue_store.database_path == str(tmp_path / "var" / "queue.sqlite")
+    assert (tmp_path / "var" / "queue.sqlite").exists()
+    assert not (tmp_path / "documents" / "queue.sqlite").exists()
 
 
 @pytest.mark.parametrize("sample", ["legacy/core_features.ats", "core_features.ats"])

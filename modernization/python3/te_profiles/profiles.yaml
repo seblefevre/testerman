@@ -78,3 +78,10 @@ ats_profiles:
     deprecated: true
     implemented: false
     note: "ATS identification is available; TE generation is not implemented yet"
+
+  ttcn3:
+    name: "TTCN-3"
+    description: "Native TTCN-3 ATS source"
+    version: "1.0.0"
+    implemented: false
+    note: "ATS metadata parsing, autodetection, and TE generation are not implemented yet"

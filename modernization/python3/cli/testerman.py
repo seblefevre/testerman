@@ -896,19 +896,19 @@ Examples:
     
     # job status
     status_parser = job_subparsers.add_parser('status', help='Get job status')
-    status_parser.add_argument('job_id', help='Job ID')
+    status_parser.add_argument('job_id', help='Job ID, or latest for the most recently submitted job')
     
     # job logs
     logs_parser = job_subparsers.add_parser('logs', help='Get job logs')
-    logs_parser.add_argument('job_id', help='Job ID')
+    logs_parser.add_argument('job_id', help='Job ID, or latest for the most recently submitted job')
     
     # job watch
     watch_parser = job_subparsers.add_parser('watch', help='Watch job execution')
-    watch_parser.add_argument('job_id', help='Job ID')
+    watch_parser.add_argument('job_id', help='Job ID, or latest for the most recently submitted job')
     
     # job cancel
     cancel_parser = job_subparsers.add_parser('cancel', help='Cancel a job')
-    cancel_parser.add_argument('job_id', help='Job ID')
+    cancel_parser.add_argument('job_id', help='Job ID, or latest for the most recently submitted job')
     
     # ATS commands
     ats_parser = subparsers.add_parser('ats', help='ATS file operations')

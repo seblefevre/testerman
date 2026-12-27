@@ -36,7 +36,6 @@ Architecture:
 - JobScheduler: Job lifecycle and execution
 - LogStreamer: Real-time log management
 - WebSocketEvents: Event publishing
-- TestExecutableManager: Version-aware TE creation/execution
 
 Usage:
     python3 core/TestermanServer.py
@@ -65,9 +64,8 @@ from services.rest_api import app as rest_api_app
 from services.job_scheduler import JobScheduler, JobInfo, JobStatus
 from services.log_streamer import LogStreamer, LogLevel
 from services.websocket_events import EventManager, EventType
-from core.TestExecutableManager import TestExecutableManager
-from core.TestExecutableVersions import VersionManager
 from core.Versions import getServerVersion
+from core.JobQueueStore import JobQueueStore
 from te_profiles.errors import ProfileNotImplementedError
 
 
@@ -157,19 +155,24 @@ def setup_config() -> ConfigManager:
 
 class TestermanJobManager:
     """
-    Manages job lifecycle integrating with JobScheduler, LogStreamer,
-    and TestExecutableManager for real TE execution.
+    Manages job lifecycle integrating with JobScheduler and LogStreamer.
     """
     
     def __init__(self, cm: ConfigManager):
         self.cm = cm
-        self.scheduler = JobScheduler()
         self.log_streamer = LogStreamer()
-        self.te_manager = TestExecutableManager()
-        self.version_manager = VersionManager()
         self.jobs: Dict[str, Dict[str, Any]] = {}
         self.lock = threading.RLock()
         self.document_root = cm.get('testerman.document_root')
+        self.var_root = cm.get('testerman.var_root') or self.document_root
+        self.queue_store = JobQueueStore(
+            os.path.join(self.var_root, 'queue.sqlite')
+        )
+        self.jobs = self.queue_store.load_all()
+        self.scheduler = JobScheduler(
+            queue_store=self.queue_store,
+            on_change=self._on_scheduler_job_change,
+        )
         
         # Calculate te_profiles_root path
         # __file__ is core/TestermanServer.py, so go up 2 levels to modernization/python3
@@ -180,8 +183,9 @@ class TestermanJobManager:
         if self.te_profiles_root not in sys.path:
             sys.path.insert(0, self.te_profiles_root)
         
-        # Create document root if needed
+        # Create document and persistent queue directories if needed.
         os.makedirs(self.document_root, exist_ok=True)
+        os.makedirs(self.var_root, exist_ok=True)
         
         # Validate te_profiles structure
         if not os.path.exists(self.te_profiles_root):
@@ -247,9 +251,9 @@ class TestermanJobManager:
             try:
                 te_result = self._create_te(job_id, ats_source, ats_file, ats_profile)
                 
-                # Store job metadata
+                # Store job metadata in memory and in the persistent queue.
                 with self.lock:
-                    self.jobs[job_id] = {
+                    job_info = {
                         'name': name,
                         'ats_source': ats_source,
                         'ats_file': ats_file,
@@ -263,6 +267,21 @@ class TestermanJobManager:
                         'status': 'queued',
                         'username': username,
                     }
+                    self.queue_store.save(job_id, job_info, time.time())
+                    self.jobs[job_id] = job_info
+                    try:
+                        self.scheduler.register_job(
+                            job_id,
+                            ats_source,
+                            username=username,
+                            enqueue=False,
+                        )
+                        self.scheduler.enqueue_job(job_id)
+                    except Exception:
+                        self.scheduler.delete_job(job_id)
+                        self.queue_store.delete(job_id)
+                        self.jobs.pop(job_id, None)
+                        raise
                 
                 logger.info(f"Job {job_id}: TE created at {te_result['te_egg']}")
                 
@@ -506,6 +525,7 @@ class TestermanJobManager:
         supported_profiles = {
             'python3': 'python3',
             'legacy': 'legacy',
+            'ttcn3': 'ttcn3',
         }
         
         if ats_profile not in supported_profiles:
@@ -525,37 +545,114 @@ class TestermanJobManager:
         except ImportError as e:
             raise ImportError(f"Failed to load generator for ATS profile {ats_profile}: {e}")
     
+    def _on_scheduler_job_change(
+        self, job_id: str, record: Optional[Dict[str, Any]]
+    ) -> None:
+        """Keep the REST registry synchronized with scheduler mutations."""
+        with self.lock:
+            if record is None:
+                self.jobs.pop(job_id, None)
+                return
+            current = self.jobs.get(job_id, {})
+            current.update(record)
+            self.jobs[job_id] = current
+
+    def resolve_job_id(self, job_id: str) -> Optional[str]:
+        """Resolve ``latest`` to the most recently submitted job still present."""
+        with self.lock:
+            if job_id != "latest":
+                return job_id
+            if not self.jobs:
+                return None
+            # The enumeration index breaks timestamp ties in submission order.
+            _, (latest_id, _) = max(
+                enumerate(self.jobs.items()),
+                key=lambda item: (item[1][1].get("created_at", 0), item[0]),
+            )
+            return latest_id
+
     def get_job_status(self, job_id: str) -> Dict[str, Any]:
-        """Get job status and details"""
-        job_info = self.scheduler.get_job(job_id)
-        if not job_info:
+        """Get job status and details from the submitted-job registry."""
+        job_id = self.resolve_job_id(job_id)
+        if job_id is None:
             return None
-        
-        logs = self.log_streamer.get_logs(job_id)
-        
-        return {
-            'job_id': job_id,
-            'status': job_info.status.value,
-            'logs': logs,
-            'verdicts': job_info.verdicts if hasattr(job_info, 'verdicts') else {},
-        }
+        with self.lock:
+            job_info = self.jobs.get(job_id)
+            if job_info is None:
+                return None
+            logs = self.log_streamer.get_job_logs(job_id) or []
+            return {
+                'job_id': job_id,
+                'status': job_info.get('status', 'unknown'),
+                'logs': logs,
+                'verdicts': job_info.get('verdicts', {}),
+            }
     
     def get_job_logs(self, job_id: str) -> list:
         """Get job logs"""
-        return self.log_streamer.get_logs(job_id)
+        job_id = self.resolve_job_id(job_id)
+        if job_id is None:
+            return []
+        return self.log_streamer.get_job_logs(job_id) or []
     
     def cancel_job(self, job_id: str) -> bool:
-        """Cancel a job"""
-        job_info = self.scheduler.get_job(job_id)
-        if not job_info:
+        """Cancel a queued or running submitted job."""
+        job_id = self.resolve_job_id(job_id)
+        if job_id is None:
             return False
-        
-        if job_info.status in [JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.STOPPED]:
+        with self.lock:
+            job_info = self.jobs.get(job_id)
+            if job_info is None:
+                return False
+            if job_info.get('status') in (
+                JobStatus.COMPLETED.value,
+                JobStatus.FAILED.value,
+                JobStatus.STOPPED.value,
+                'cancelled',
+            ):
+                return False
+
+            updated = dict(job_info)
+            updated['status'] = JobStatus.STOPPED.value
+            updated['cancelled_at'] = time.time()
+            self.queue_store.save(job_id, updated, time.time())
+            self.jobs[job_id] = updated
+            if getattr(self, 'scheduler', None) is not None:
+                self.scheduler.sync_job(job_id, updated)
+            logger.info(f"Job {job_id} cancelled")
+            return True
+
+    def update_job_status(self, job_id: str, status: str, **changes: Any) -> bool:
+        """Persist a job state change and any additional job metadata."""
+        job_id = self.resolve_job_id(job_id)
+        if job_id is None:
             return False
-        
-        self.scheduler.update_job_status(job_id, JobStatus.STOPPED)
-        logger.info(f"Job {job_id} cancelled")
-        return True
+        with self.lock:
+            job_info = self.jobs.get(job_id)
+            if job_info is None:
+                return False
+            updated = dict(job_info)
+            updated['status'] = status
+            updated.update(changes)
+            self.queue_store.save(job_id, updated, time.time())
+            self.jobs[job_id] = updated
+            if getattr(self, 'scheduler', None) is not None:
+                self.scheduler.sync_job(job_id, updated)
+            return True
+
+    def delete_job(self, job_id: str) -> bool:
+        """Delete a job from memory and from the persistent queue."""
+        job_id = self.resolve_job_id(job_id)
+        if job_id is None:
+            return False
+        with self.lock:
+            if job_id not in self.jobs:
+                return False
+            if getattr(self, 'scheduler', None) is not None:
+                self.scheduler.delete_job(job_id)
+            self.queue_store.delete(job_id)
+            self.jobs.pop(job_id, None)
+            return True
     
     def list_jobs(self) -> list:
         """List all jobs"""

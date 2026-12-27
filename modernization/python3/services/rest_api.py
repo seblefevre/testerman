@@ -715,8 +715,8 @@ async def get_job_info(job_id: str) -> ApiResponse:
             raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
         
         job_manager = app.state.job_manager
-        
-        if job_id not in job_manager.jobs:
+        job_id = job_manager.resolve_job_id(job_id)
+        if job_id is None or job_id not in job_manager.jobs:
             raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
         
         job_info = job_manager.jobs[job_id]
@@ -743,6 +743,63 @@ async def get_job_info(job_id: str) -> ApiResponse:
         raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
 
 
+@app.post("/api/v1/jobs/{job_id}/cancel", tags=["Jobs"], response_model=ApiResponse)
+async def cancel_job(job_id: str) -> ApiResponse:
+    """Cancel a queued or running job."""
+    try:
+        if not hasattr(app.state, 'job_manager'):
+            raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
+
+        job_manager = app.state.job_manager
+        job_id = job_manager.resolve_job_id(job_id)
+        if job_id is None or job_id not in job_manager.jobs:
+            raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
+
+        if not job_manager.cancel_job(job_id):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Job {job_id} cannot be cancelled in its current state",
+            )
+
+        return create_response(
+            status=200,
+            data={
+                "job_id": job_id,
+                "status": job_manager.jobs[job_id].get('status'),
+            },
+            message="Job cancelled"
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception(f"Error cancelling job {job_id}: {e}")
+        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
+
+
+@app.delete("/api/v1/jobs/{job_id}", tags=["Jobs"], response_model=ApiResponse)
+async def delete_job(job_id: str) -> ApiResponse:
+    """Delete a job and its persistent queue record."""
+    try:
+        if not hasattr(app.state, 'job_manager'):
+            raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
+
+        job_manager = app.state.job_manager
+        job_id = job_manager.resolve_job_id(job_id)
+        if job_id is None or not job_manager.delete_job(job_id):
+            raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
+
+        return create_response(
+            status=200,
+            data={"job_id": job_id, "deleted": True},
+            message="Job deleted"
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception(f"Error deleting job {job_id}: {e}")
+        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
+
+
 @app.get("/api/v1/jobs/{job_id}/log", tags=["Jobs"], response_model=ApiResponse)
 async def get_job_log(
     job_id: str,
@@ -763,8 +820,8 @@ async def get_job_log(
             raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
         
         job_manager = app.state.job_manager
-        
-        if job_id not in job_manager.jobs:
+        job_id = job_manager.resolve_job_id(job_id)
+        if job_id is None or job_id not in job_manager.jobs:
             raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
         
         job_info = job_manager.jobs[job_id]

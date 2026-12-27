@@ -11,7 +11,7 @@ from unittest.mock import Mock, AsyncMock, MagicMock
 import sys
 sys.path.insert(0, '/home/seb/Documents/dev/testerman/master/modernization/python3')
 
-from core.TTCN3 import (
+from te_profiles.ttcn3.TTCN3 import (
     TTCN3Lexer, TTCN3Parser, TokenType, Token,
     IntType, BoolType, StringType, RecordType,
     VerdictValue, Verdict,
