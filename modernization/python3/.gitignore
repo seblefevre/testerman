@@ -55,3 +55,6 @@ dmypy.json
 
 # Makefile
 .venv/
+
+# Local development server state
+.dev/

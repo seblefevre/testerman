@@ -1,9 +1,9 @@
 # Testerman Server - Docker-first deployment
 # Runs TestermanServer.py directly with foreground logging
-FROM python:3.11-slim
+FROM python:3.12-slim
 
 LABEL maintainer="Testerman Contributors"
-LABEL description="Testerman Test Automation Server - Python 3"
+LABEL description="Testerman Test Automation Server"
 
 # Set working directory
 WORKDIR /testerman
