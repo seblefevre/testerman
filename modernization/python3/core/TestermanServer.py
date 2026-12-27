@@ -201,7 +201,8 @@ class TestermanJobManager:
         ats_source: str,
         parameters: Optional[Dict[str, Any]] = None,
         username: str = 'testerman',
-        ats_profile: Optional[str] = None
+        ats_profile: Optional[str] = None,
+        start_at: Optional[float] = None,
     ) -> str:
         """
         Submit a new ATS job.
@@ -263,7 +264,7 @@ class TestermanJobManager:
                         'ats_metadata': detected_metadata,
                         'parameters': parameters or {},
                         'directory': job_dir,
-                        'created_at': time.time(),
+                        'created_timestamp': time.time(),
                         'status': 'queued',
                         'username': username,
                     }
@@ -274,6 +275,7 @@ class TestermanJobManager:
                             job_id,
                             ats_source,
                             username=username,
+                            start_at=start_at,
                             enqueue=False,
                         )
                         self.scheduler.enqueue_job(job_id)
@@ -567,7 +569,9 @@ class TestermanJobManager:
             # The enumeration index breaks timestamp ties in submission order.
             _, (latest_id, _) = max(
                 enumerate(self.jobs.items()),
-                key=lambda item: (item[1][1].get("created_at", 0), item[0]),
+                key=lambda item: (
+                    item[1][1].get("created_timestamp", 0), item[0]
+                ),
             )
             return latest_id
 
@@ -614,7 +618,7 @@ class TestermanJobManager:
 
             updated = dict(job_info)
             updated['status'] = JobStatus.STOPPED.value
-            updated['cancelled_at'] = time.time()
+            updated['cancelled_timestamp'] = time.time()
             self.queue_store.save(job_id, updated, time.time())
             self.jobs[job_id] = updated
             if getattr(self, 'scheduler', None) is not None:

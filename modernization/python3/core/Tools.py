@@ -26,7 +26,9 @@ import re
 import resource
 import time
 import traceback
+from datetime import datetime, timezone
 from io import StringIO
+from typing import Any, Optional
 
 
 def getBacktrace() -> str:
@@ -61,6 +63,40 @@ def fileExists(f: str) -> bool:
 
 
 # Pretty formatters
+
+def _asDatetime(value: Any) -> datetime:
+    """Convert a datetime, Unix timestamp, or ISO string to a datetime."""
+    if isinstance(value, datetime):
+        dt = value
+    elif isinstance(value, bool):
+        raise TypeError("Boolean values are not datetimes")
+    elif isinstance(value, (int, float)):
+        dt = datetime.fromtimestamp(value, tz=timezone.utc)
+    elif isinstance(value, str):
+        try:
+            dt = datetime.fromtimestamp(float(value), tz=timezone.utc)
+        except ValueError:
+            dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    else:
+        raise TypeError(f"Unsupported datetime value: {type(value)!r}")
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def formatIsoDatetime(value: Any) -> Optional[str]:
+    """Format a datetime or Unix timestamp as UTC ISO 8601 with a Z suffix."""
+    if value is None:
+        return None
+    return _asDatetime(value).isoformat().replace("+00:00", "Z")
+
+
+def parseIsoDatetime(value: Any) -> float:
+    """Return a datetime or Unix timestamp as a numeric Unix timestamp."""
+    if value is None:
+        raise ValueError("A datetime value is required")
+    return _asDatetime(value).timestamp()
+
 
 def formatTimestamp(timestamp: float) -> str:
     """

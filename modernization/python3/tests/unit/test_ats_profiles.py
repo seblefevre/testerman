@@ -208,7 +208,7 @@ def test_job_queue_persists_create_update_reload_and_delete(tmp_path):
     job = {
         "name": "persisted",
         "status": "queued",
-        "created_at": 1.0,
+        "created_timestamp": 1.0,
         "ats_profile": "python3",
         "username": "test",
     }
@@ -230,8 +230,8 @@ def test_latest_job_id_uses_submission_order_and_skips_deleted_jobs(tmp_path):
 
     manager = make_manager(tmp_path)
     manager.jobs = {
-        "job-old": {"name": "old", "status": "queued", "created_at": 1.0},
-        "job-new": {"name": "new", "status": "queued", "created_at": 2.0},
+        "job-old": {"name": "old", "status": "queued", "created_timestamp": 1.0},
+        "job-new": {"name": "new", "status": "queued", "created_timestamp": 2.0},
     }
     app.state.job_manager = manager
     client = TestClient(app)

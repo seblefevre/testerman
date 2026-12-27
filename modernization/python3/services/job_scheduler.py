@@ -46,19 +46,18 @@ class JobStatus(str, Enum):
     COMPLETED = "completed"
     FAILED = "failed"
     STOPPED = "stopped"
-    CANCELLED = "cancelled"
 
 
 @dataclass
 class JobInfo:
-    """Job information and status"""
+    """Job information and status with numeric persistence timestamps."""
     job_id: str
     source: str  # ATS source code or campaign name
     username: str
     status: JobStatus = JobStatus.QUEUED
-    created_at: float = field(default_factory=lambda: datetime.now().timestamp())
-    started_at: Optional[float] = None
-    completed_at: Optional[float] = None
+    created_timestamp: float = field(default_factory=lambda: datetime.now().timestamp())
+    started_timestamp: Optional[float] = None
+    completed_timestamp: Optional[float] = None
     
     # Execution details
     test_cases: List[str] = field(default_factory=list)
@@ -67,19 +66,19 @@ class JobInfo:
     error_message: Optional[str] = None
     
     # Scheduling
-    scheduled_at: Optional[float] = None
+    scheduled_timestamp: Optional[float] = None
     start_delay: float = 0.0  # Simulate execution delay
     
     def to_dict(self) -> Dict[str, Any]:
-        """Convert to dictionary"""
+        """Convert to a dictionary with numeric persistence timestamps."""
         return {
             "job_id": self.job_id,
             "source": self.source,
             "username": self.username,
             "status": self.status.value,
-            "created_at": self.created_at,
-            "started_at": self.started_at,
-            "completed_at": self.completed_at,
+            "created_timestamp": self.created_timestamp,
+            "started_timestamp": self.started_timestamp,
+            "completed_timestamp": self.completed_timestamp,
             "test_cases": self.test_cases,
             "verdicts": self.verdicts,
             "error_message": self.error_message,
@@ -90,7 +89,7 @@ class JobInfo:
         """Return all fields needed to restore this job after a restart."""
         record = self.to_dict()
         record.update({
-            "scheduled_at": self.scheduled_at,
+            "scheduled_timestamp": self.scheduled_timestamp,
             "logs": self.logs,
             "start_delay": self.start_delay,
         })
@@ -107,14 +106,16 @@ class JobInfo:
             source=record.get("source", record.get("ats_source", "")),
             username=record.get("username", "api"),
             status=status,
-            created_at=record.get("created_at", datetime.now().timestamp()),
-            started_at=record.get("started_at"),
-            completed_at=record.get("completed_at"),
+            created_timestamp=record.get(
+                "created_timestamp", datetime.now().timestamp()
+            ),
+            started_timestamp=record.get("started_timestamp"),
+            completed_timestamp=record.get("completed_timestamp"),
             test_cases=list(record.get("test_cases", [])),
             verdicts=dict(record.get("verdicts", {})),
             logs=list(record.get("logs", [])),
             error_message=record.get("error_message"),
-            scheduled_at=record.get("scheduled_at"),
+            scheduled_timestamp=record.get("scheduled_timestamp"),
             start_delay=record.get("start_delay", 0.0),
         )
     
@@ -255,8 +256,14 @@ class JobScheduler:
             job_id=job_id,
             source=source,
             username=username,
-            created_at=(existing or {}).get("created_at", datetime.now().timestamp()),
-            scheduled_at=start_at or datetime.now().timestamp(),
+            created_timestamp=(
+                (existing or {}).get("created_timestamp", datetime.now().timestamp())
+            ),
+            scheduled_timestamp=(
+                start_at
+                if start_at is not None
+                else datetime.now().timestamp()
+            ),
             test_cases=self.mock_test_cases.copy(),
         )
         self.jobs[job_id] = job
@@ -285,9 +292,10 @@ class JobScheduler:
             self.jobs[job_id] = job
         else:
             for name in (
-                "source", "username", "status", "created_at", "started_at",
-                "completed_at", "test_cases", "verdicts", "logs",
-                "error_message", "scheduled_at", "start_delay",
+                "source", "username", "status", "created_timestamp",
+                "started_timestamp", "completed_timestamp", "test_cases",
+                "verdicts", "logs", "error_message", "scheduled_timestamp",
+                "start_delay",
             ):
                 setattr(job, name, getattr(updated, name))
         if not job.test_cases:
@@ -295,7 +303,6 @@ class JobScheduler:
         self._persist_job(job)
         if job.status in (
             JobStatus.STOPPED, JobStatus.COMPLETED, JobStatus.FAILED,
-            JobStatus.CANCELLED,
         ):
             self._remove_from_queue(job_id)
 
@@ -442,7 +449,7 @@ class JobScheduler:
             return False
         
         job.status = JobStatus.STOPPED
-        job.completed_at = datetime.now().timestamp()
+        job.completed_timestamp = datetime.now().timestamp()
         self._persist_job(job)
         self._remove_from_queue(job_id)
         
@@ -488,7 +495,7 @@ class JobScheduler:
             jobs = [j for j in jobs if j.username == username]
         
         # Sort by creation time (newest first)
-        jobs.sort(key=lambda j: j.created_at, reverse=True)
+        jobs.sort(key=lambda j: j.created_timestamp, reverse=True)
         
         total = len(jobs)
         return jobs[offset:offset+limit], total
@@ -541,9 +548,9 @@ class JobScheduler:
         
         try:
             # Check if scheduled start time has passed
-            if job.scheduled_at:
+            if job.scheduled_timestamp:
                 now = datetime.now().timestamp()
-                if now < job.scheduled_at:
+                if now < job.scheduled_timestamp:
                     # Re-queue and wait
                     await asyncio.sleep(1.0)
                     await self.job_queue.put(job_id)
@@ -551,7 +558,7 @@ class JobScheduler:
             
             # Update status to running
             job.status = JobStatus.RUNNING
-            job.started_at = datetime.now().timestamp()
+            job.started_timestamp = datetime.now().timestamp()
             self._persist_job(job)
             
             # Publish running event
@@ -635,7 +642,7 @@ class JobScheduler:
             if has_failed:
                 job.status = JobStatus.FAILED
                 job.error_message = "One or more test cases failed"
-                job.completed_at = datetime.now().timestamp()
+                job.completed_timestamp = datetime.now().timestamp()
                 self._persist_job(job)
                 
                 # Publish failed event
@@ -653,7 +660,7 @@ class JobScheduler:
                 logger.error(f"Job '{job_id}' execution failed")
             else:
                 job.status = JobStatus.COMPLETED
-                job.completed_at = datetime.now().timestamp()
+                job.completed_timestamp = datetime.now().timestamp()
                 self._persist_job(job)
                 
                 # Publish completed event
@@ -674,7 +681,7 @@ class JobScheduler:
             logger.exception(f"Error executing job '{job_id}': {e}")
             job.status = JobStatus.FAILED
             job.error_message = str(e)
-            job.completed_at = datetime.now().timestamp()
+            job.completed_timestamp = datetime.now().timestamp()
             self._persist_job(job)
             
             # Publish failed event

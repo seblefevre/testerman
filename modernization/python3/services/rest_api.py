@@ -23,7 +23,7 @@ import base64
 import zlib
 import logging
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 
 from core import Versions, Tools, ConfigManager, CounterManager
@@ -108,7 +108,9 @@ class JobRequest(BaseModel):
     source: str = Field(..., description="ATS or campaign source code (UTF-8)")
     job_id: str = Field(..., description="Friendly identifier/job label")
     username: str = Field(default="api", description="Username initiating the job")
-    start_at: Optional[float] = Field(None, description="Unix timestamp for start time (None = immediate)")
+    start_at: Optional[str] = Field(
+        None, description="ISO datetime for start time (None = immediate)"
+    )
     session: Optional[List[SessionVariable]] = Field(None, description="Initial session variables")
     groups: Optional[List[str]] = Field(None, description="Test groups to execute")
     ats_profile: Optional[str] = Field(None, description="ATS source profile override")
@@ -123,8 +125,8 @@ class JobInfo(BaseModel):
     """Information about a scheduled/running job"""
     job_id: str
     status: str  # "queued", "running", "completed", "failed"
-    start_time: Optional[float] = None
-    end_time: Optional[float] = None
+    start_at: Optional[str] = None
+    end_at: Optional[str] = None
     result: Optional[str] = None
 
 
@@ -156,6 +158,24 @@ def get_version_info() -> VersionInfo:
     )
 
 
+def _serialize_datetimes(value: Any, field_name: str = None) -> Any:
+    """Convert API ``*_at`` fields to UTC ISO strings.
+
+    Fields named ``timestamp`` or ending in ``_timestamp`` are numeric Unix
+    timestamps and are deliberately left unchanged.
+    """
+    if isinstance(value, dict):
+        return {
+            key: _serialize_datetimes(item, key)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_serialize_datetimes(item, field_name) for item in value]
+    if field_name and field_name.endswith("_at") and value is not None:
+        return Tools.formatIsoDatetime(value)
+    return value
+
+
 def create_response(
     status: int,
     data: Any = None,
@@ -165,7 +185,7 @@ def create_response(
     """Create standard API response"""
     return ApiResponse(
         status=status,
-        data=data,
+        data=_serialize_datetimes(data),
         message=message or ("Success" if status < 400 else "Error"),
         error=error
     )
@@ -247,7 +267,7 @@ async def get_status() -> ApiResponse:
         data={
             "version": Versions.getServerVersion(),
             "api_version": Versions.getRestApiVersion(),
-            "timestamp": datetime.now().isoformat(),
+            "timestamp": datetime.now().timestamp(),
             "uptime_seconds": Tools.formatTimestamp(datetime.now().timestamp()),
             "configuration": {
                 "max_jobs": cm.get("server.max_jobs", 100),
@@ -447,12 +467,17 @@ async def schedule_ats(request: JobRequest) -> ApiResponse:
         job_manager = app.state.job_manager
         
         # Submit the job
+        start_timestamp = (
+            Tools.parseIsoDatetime(request.start_at)
+            if request.start_at is not None else None
+        )
         job_id = job_manager.submit_job(
             name=request.job_id,
             ats_source=request.source,
             parameters=None,
             username=request.username,
-            ats_profile=request.ats_profile
+            ats_profile=request.ats_profile,
+            start_at=start_timestamp,
         )
         
         job_uri = f"ats:/{job_id}"
@@ -684,7 +709,7 @@ async def list_jobs(
                 'job_id': job_id,
                 'name': job_info.get('name', job_id),
                 'status': job_status,
-                'created_at': job_info.get('created_at'),
+                'created_at': job_info.get('created_timestamp'),
                 'username': job_info.get('username', 'unknown'),
                 'ats_profile': job_info.get('ats_profile'),
             })
@@ -727,7 +752,7 @@ async def get_job_info(job_id: str) -> ApiResponse:
                 "job_id": job_id,
                 "name": job_info.get('name', job_id),
                 "status": job_info.get('status', 'unknown'),
-                "created_at": job_info.get('created_at'),
+                "created_at": job_info.get('created_timestamp'),
                 "directory": job_info.get('directory'),
                 "te_file": job_info.get('te_file'),
                 "te_egg": job_info.get('te_egg'),
@@ -893,28 +918,31 @@ async def send_job_signal(
 
 
 @app.post("/api/v1/jobs/{job_id}/reschedule", tags=["Jobs"], response_model=ApiResponse)
-async def reschedule_job(job_id: int, start_at: float = Query(...)) -> ApiResponse:
+async def reschedule_job(job_id: int, start_at: str = Query(...)) -> ApiResponse:
     """
     Reschedule a job to run at a different time.
     
     Args:
         job_id: The job ID
-        start_at: Unix timestamp for new start time
+        start_at: ISO datetime for the new start time
     
     Returns:
         Updated job status
     """
     try:
         # TODO: Implement actual rescheduling
+        start_timestamp = Tools.parseIsoDatetime(start_at)
         return create_response(
             status=200,
             data={
                 "job_id": job_id,
-                "new_start_time": start_at,
+                "new_start_at": start_timestamp,
                 "rescheduled": True,
             },
             message=f"Job {job_id} rescheduled"
         )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.exception(f"Error rescheduling job: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -974,8 +1002,8 @@ async def get_file_info(path: str = Query(..., description="File path")) -> ApiR
             data={
                 "path": path,
                 "size": 1024,
-                "created": datetime.now().timestamp(),
-                "modified": datetime.now().timestamp(),
+                "created_at": datetime.now(timezone.utc),
+                "modified_at": datetime.now(timezone.utc),
             },
             message="File information retrieved"
         )

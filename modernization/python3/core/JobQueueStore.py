@@ -28,8 +28,8 @@ class JobQueueStore:
                 CREATE TABLE IF NOT EXISTS jobs (
                     job_id TEXT PRIMARY KEY,
                     status TEXT NOT NULL,
-                    created_at REAL NOT NULL,
-                    updated_at REAL NOT NULL,
+                    created_timestamp REAL NOT NULL,
+                    updated_timestamp REAL NOT NULL,
                     metadata TEXT NOT NULL
                 )
                 """
@@ -38,7 +38,8 @@ class JobQueueStore:
                 "CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status)"
             )
             connection.execute(
-                "CREATE INDEX IF NOT EXISTS idx_jobs_created_at ON jobs(created_at)"
+                "CREATE INDEX IF NOT EXISTS idx_jobs_created_timestamp "
+                "ON jobs(created_timestamp)"
             )
 
     def _connect(self) -> sqlite3.Connection:
@@ -63,15 +64,15 @@ class JobQueueStore:
         metadata = json.loads(row["metadata"])
         metadata["job_id"] = row["job_id"]
         metadata["status"] = row["status"]
-        metadata["created_at"] = row["created_at"]
-        metadata["updated_at"] = row["updated_at"]
+        metadata["created_timestamp"] = row["created_timestamp"]
+        metadata["updated_timestamp"] = row["updated_timestamp"]
         return metadata
 
     def load_all(self) -> Dict[str, Dict[str, Any]]:
         """Return all persisted jobs keyed by job ID."""
         with self._lock, self._connection() as connection:
             rows = connection.execute(
-                "SELECT * FROM jobs ORDER BY created_at, job_id"
+                "SELECT * FROM jobs ORDER BY created_timestamp, job_id"
             ).fetchall()
         return {row["job_id"]: self._decode(row) for row in rows}
 
@@ -82,21 +83,26 @@ class JobQueueStore:
         record.pop("job_id", None)
         status = record.get("status", "queued")
         record["status"] = str(getattr(status, "value", status))
-        record["created_at"] = float(record.get("created_at", now))
-        record["updated_at"] = now
+        record["created_timestamp"] = float(record.get("created_timestamp", now))
+        record["updated_timestamp"] = float(now)
         encoded = json.dumps(record, ensure_ascii=False, sort_keys=True)
         with self._lock, self._connection() as connection:
             connection.execute(
                 """
-                INSERT INTO jobs (job_id, status, created_at, updated_at, metadata)
+                INSERT INTO jobs (
+                    job_id, status, created_timestamp, updated_timestamp, metadata
+                )
                 VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(job_id) DO UPDATE SET
                     status = excluded.status,
-                    created_at = excluded.created_at,
-                    updated_at = excluded.updated_at,
+                    created_timestamp = excluded.created_timestamp,
+                    updated_timestamp = excluded.updated_timestamp,
                     metadata = excluded.metadata
                 """,
-                (job_id, record["status"], record["created_at"], now, encoded),
+                (
+                    job_id, record["status"], record["created_timestamp"],
+                    now, encoded,
+                ),
             )
 
     def delete(self, job_id: str) -> bool:
@@ -120,7 +126,7 @@ class JobQueueStore:
         if status is not None:
             query += " WHERE status = ?"
             parameters.append(status)
-        query += " ORDER BY created_at DESC, job_id DESC LIMIT ?"
+        query += " ORDER BY created_timestamp DESC, job_id DESC LIMIT ?"
         parameters.append(limit)
         with self._lock, self._connection() as connection:
             rows = connection.execute(query, parameters).fetchall()
