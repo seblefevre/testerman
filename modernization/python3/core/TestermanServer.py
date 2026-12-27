@@ -129,6 +129,7 @@ def setup_config() -> ConfigManager:
     # Scheduler configuration
     cm.register('testerman.scheduler.interval', 100, dynamic=True)  # milliseconds
     cm.register('testerman.scheduler.enabled', True, dynamic=True)
+    cm.register('testerman.scheduler.max_concurrent_jobs', 10, dynamic=False)
     
     # API configuration
     cm.register('testerman.api.version', '1.0', dynamic=False)
@@ -203,6 +204,7 @@ class TestermanJobManager:
         username: str = 'testerman',
         ats_profile: Optional[str] = None,
         start_at: Optional[float] = None,
+        groups: Optional[List[str]] = None,
     ) -> str:
         """
         Submit a new ATS job.
@@ -263,8 +265,12 @@ class TestermanJobManager:
                         'ats_profile': ats_profile,
                         'ats_metadata': detected_metadata,
                         'parameters': parameters or {},
+                        'groups': groups or [],
                         'directory': job_dir,
                         'created_timestamp': time.time(),
+                        'started_at': None,
+                        'stopped_at': None,
+                        'run_duration': None,
                         'status': 'queued',
                         'username': username,
                     }
@@ -277,6 +283,9 @@ class TestermanJobManager:
                             username=username,
                             start_at=start_at,
                             enqueue=False,
+                            te_egg=te_result['te_egg'],
+                            parameters=parameters or {},
+                            groups=groups or [],
                         )
                         self.scheduler.enqueue_job(job_id)
                     except Exception:
@@ -584,13 +593,16 @@ class TestermanJobManager:
             job_info = self.jobs.get(job_id)
             if job_info is None:
                 return None
-            logs = self.log_streamer.get_job_logs(job_id) or []
-            return {
+            result = {
                 'job_id': job_id,
                 'status': job_info.get('status', 'unknown'),
-                'logs': logs,
-                'verdicts': job_info.get('verdicts', {}),
+                'retcode': job_info.get('retcode'),
+                'error_message': job_info.get('error_message'),
             }
+            for field in ('started_at', 'stopped_at', 'run_duration'):
+                if job_info.get(field) is not None:
+                    result[field] = job_info[field]
+            return result
     
     def get_job_logs(self, job_id: str) -> list:
         """Get job logs"""
@@ -621,8 +633,17 @@ class TestermanJobManager:
             updated['cancelled_timestamp'] = time.time()
             self.queue_store.save(job_id, updated, time.time())
             self.jobs[job_id] = updated
-            if getattr(self, 'scheduler', None) is not None:
-                self.scheduler.sync_job(job_id, updated)
+            scheduler = getattr(self, 'scheduler', None)
+            if scheduler is not None:
+                import asyncio
+                try:
+                    loop = asyncio.get_running_loop()
+                except RuntimeError:
+                    loop = None
+                if loop is not None:
+                    loop.create_task(scheduler.cancel_job(job_id))
+                else:
+                    asyncio.run(scheduler.cancel_job(job_id))
             logger.info(f"Job {job_id} cancelled")
             return True
 
@@ -689,6 +710,9 @@ def initialize_server() -> tuple:
     
     # Initialize job manager
     job_manager = TestermanJobManager(cm)
+    job_manager.scheduler.max_concurrent_jobs = max(
+        1, int(cm.get('testerman.scheduler.max_concurrent_jobs', 10))
+    )
     
     # Configure REST API app
     # Add job_manager to FastAPI app state for endpoint access

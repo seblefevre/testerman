@@ -74,7 +74,102 @@ def test_job_api_returns_created_at_as_iso_datetime(tmp_path):
     response = TestClient(app).get("/api/v1/jobs/job-1")
 
     assert response.status_code == 200
-    assert response.json()["data"]["created_at"] == "1970-01-01T00:00:00Z"
+    payload = response.json()
+    assert payload["data"]["created_at"] == "1970-01-01T00:00:00Z"
+    assert "error" not in payload
+    assert "retcode" not in payload["data"]
+    assert "error_message" not in payload["data"]
+
+
+def test_job_timing_fields_are_iso_and_unset_fields_are_omitted():
+    response = create_response(
+        status=200,
+        data={
+            "started_at": 0,
+            "stopped_at": 123.45,
+            "run_duration": 123.45,
+            "retcode": None,
+            "error_message": None,
+            "zero": 0,
+            "false": False,
+            "empty": "",
+            "nested": {"optional": None},
+        },
+    )
+
+    assert response.data == {
+        "started_at": "1970-01-01T00:00:00Z",
+        "stopped_at": "1970-01-01T00:02:03.450000Z",
+        "run_duration": 123.45,
+        "zero": 0,
+        "false": False,
+        "empty": "",
+        "nested": {},
+    }
+
+    unset = create_response(
+        status=200,
+        data={"started_at": None, "stopped_at": None, "run_duration": None},
+    )
+    assert unset.data == {}
+
+
+def test_job_api_includes_set_timing_fields_and_omits_unset_fields(tmp_path):
+    from core.TestermanServer import TestermanJobManager
+    from services.job_scheduler import JobScheduler
+    import threading
+
+    manager = object.__new__(TestermanJobManager)
+    manager.lock = threading.RLock()
+    manager.queue_store = JobQueueStore(str(tmp_path / "queue.sqlite"))
+    manager.jobs = {
+        "job-1": {
+            "name": "job",
+            "status": "completed",
+            "created_timestamp": 0.0,
+            "started_at": 0.0,
+            "stopped_at": 123.45,
+            "run_duration": 123.45,
+            "retcode": 0,
+            "error_message": "",
+        }
+    }
+    manager.scheduler = JobScheduler(queue_store=manager.queue_store)
+    app.state.job_manager = manager
+    client = TestClient(app)
+
+    detail = client.get("/api/v1/jobs/job-1").json()["data"]
+    listing = client.get("/api/v1/jobs").json()["data"]["jobs"][0]
+    for data in (detail, listing):
+        assert data["started_at"] == "1970-01-01T00:00:00Z"
+        assert data["stopped_at"] == "1970-01-01T00:02:03.450000Z"
+        assert data["run_duration"] == 123.45
+    assert detail["retcode"] == 0
+    assert detail["error_message"] == ""
+
+    manager.jobs["job-1"].update(
+        started_at=None,
+        stopped_at=None,
+        run_duration=None,
+        retcode=None,
+        error_message=None,
+    )
+    detail = client.get("/api/v1/jobs/job-1").json()["data"]
+    assert not {
+        "started_at",
+        "stopped_at",
+        "run_duration",
+        "retcode",
+        "error_message",
+    } & detail.keys()
+
+
+def test_rest_validation_errors_omit_null_values():
+    response = TestClient(app).get("/api/v1/files/info")
+
+    assert response.status_code == 422
+    assert "null" not in response.text
+    assert response.json()["detail"][0]["loc"] == ["query", "path"]
 
 
 def test_status_timestamp_remains_numeric():

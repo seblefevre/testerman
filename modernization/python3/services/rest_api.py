@@ -12,10 +12,16 @@ This implementation provides:
 - OpenAPI/Swagger documentation
 """
 
-from fastapi import FastAPI, HTTPException, Depends, Query, File, UploadFile, Header, WebSocket, WebSocketDisconnect
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, Depends, Query, File, UploadFile, Header, WebSocket, WebSocketDisconnect, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.openapi.utils import get_openapi
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.utils import is_body_allowed_for_status_code
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from pydantic import BaseModel, Field
 from typing import List, Dict, Optional, Any, Tuple
 import json
@@ -42,13 +48,76 @@ from services.middleware import RateLimitMiddleware
 
 logger = logging.getLogger(__name__)
 
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Start the job scheduler with the server and stop it on shutdown."""
+    job_manager = getattr(app.state, "job_manager", None)
+    scheduler = getattr(job_manager, "scheduler", None)
+    if scheduler is not None:
+        await scheduler.start_execution_loop()
+    try:
+        yield
+    finally:
+        if scheduler is not None:
+            await scheduler.stop_execution_loop()
+
+
+def _omit_none(value: Any) -> Any:
+    """Recursively remove null values without dropping valid falsy values."""
+    if isinstance(value, dict):
+        return {
+            key: _omit_none(item)
+            for key, item in value.items()
+            if item is not None
+        }
+    if isinstance(value, list):
+        return [_omit_none(item) for item in value if item is not None]
+    return value
+
+
+class ApiJSONResponse(JSONResponse):
+    """JSON response that omits null values from the complete payload."""
+
+    def render(self, content: Any) -> bytes:
+        return super().render(_omit_none(content))
+
+
+async def _http_exception_handler(
+    request: Request, exc: StarletteHTTPException
+) -> Response:
+    """Serialize HTTP errors without null values."""
+    headers = getattr(exc, "headers", None)
+    if not is_body_allowed_for_status_code(exc.status_code):
+        return Response(status_code=exc.status_code, headers=headers)
+    return ApiJSONResponse(
+        {"detail": exc.detail},
+        status_code=exc.status_code,
+        headers=headers,
+    )
+
+
+async def _request_validation_exception_handler(
+    request: Request, exc: RequestValidationError
+) -> ApiJSONResponse:
+    """Serialize validation errors without null values."""
+    return ApiJSONResponse(
+        status_code=422,
+        content={"detail": jsonable_encoder(exc.errors())},
+    )
+
+
 app = FastAPI(
     title="Testerman REST API",
     version=Versions.getServerVersion(),
     description="Modern REST + WebSocket API replacing legacy XML-RPC interface",
     docs_url="/api/v1/docs",
-    openapi_url="/api/v1/openapi.json"
+    openapi_url="/api/v1/openapi.json",
+    lifespan=lifespan,
+    default_response_class=ApiJSONResponse,
 )
+app.add_exception_handler(StarletteHTTPException, _http_exception_handler)
+app.add_exception_handler(RequestValidationError, _request_validation_exception_handler)
 
 # Enable CORS for browser-based clients
 app.add_middleware(
@@ -127,7 +196,11 @@ class JobInfo(BaseModel):
     status: str  # "queued", "running", "completed", "failed"
     start_at: Optional[str] = None
     end_at: Optional[str] = None
-    result: Optional[str] = None
+    started_at: Optional[str] = None
+    stopped_at: Optional[str] = None
+    run_duration: Optional[float] = None
+    retcode: Optional[int] = None
+    error_message: Optional[str] = None
 
 
 class FileUploadResponse(BaseModel):
@@ -159,18 +232,24 @@ def get_version_info() -> VersionInfo:
 
 
 def _serialize_datetimes(value: Any, field_name: str = None) -> Any:
-    """Convert API ``*_at`` fields to UTC ISO strings.
+    """Convert API ``*_at`` fields to UTC ISO strings and omit nulls.
 
     Fields named ``timestamp`` or ending in ``_timestamp`` are numeric Unix
-    timestamps and are deliberately left unchanged.
+    timestamps and are deliberately left unchanged. Null dictionary values
+    and list items are omitted from REST responses.
     """
     if isinstance(value, dict):
         return {
             key: _serialize_datetimes(item, key)
             for key, item in value.items()
+            if item is not None
         }
     if isinstance(value, list):
-        return [_serialize_datetimes(item, field_name) for item in value]
+        return [
+            _serialize_datetimes(item, field_name)
+            for item in value
+            if item is not None
+        ]
     if field_name and field_name.endswith("_at") and value is not None:
         return Tools.formatIsoDatetime(value)
     return value
@@ -471,13 +550,17 @@ async def schedule_ats(request: JobRequest) -> ApiResponse:
             Tools.parseIsoDatetime(request.start_at)
             if request.start_at is not None else None
         )
+        parameters = {
+            item.key: item.value for item in (request.session or [])
+        }
         job_id = job_manager.submit_job(
             name=request.job_id,
             ats_source=request.source,
-            parameters=None,
+            parameters=parameters,
             username=request.username,
             ats_profile=request.ats_profile,
             start_at=start_timestamp,
+            groups=request.groups or [],
         )
         
         job_uri = f"ats:/{job_id}"
@@ -710,6 +793,9 @@ async def list_jobs(
                 'name': job_info.get('name', job_id),
                 'status': job_status,
                 'created_at': job_info.get('created_timestamp'),
+                'started_at': job_info.get('started_at'),
+                'stopped_at': job_info.get('stopped_at'),
+                'run_duration': job_info.get('run_duration'),
                 'username': job_info.get('username', 'unknown'),
                 'ats_profile': job_info.get('ats_profile'),
             })
@@ -753,11 +839,16 @@ async def get_job_info(job_id: str) -> ApiResponse:
                 "name": job_info.get('name', job_id),
                 "status": job_info.get('status', 'unknown'),
                 "created_at": job_info.get('created_timestamp'),
+                "started_at": job_info.get('started_at'),
+                "stopped_at": job_info.get('stopped_at'),
+                "run_duration": job_info.get('run_duration'),
                 "directory": job_info.get('directory'),
                 "te_file": job_info.get('te_file'),
                 "te_egg": job_info.get('te_egg'),
                 "username": job_info.get('username'),
                 "ats_profile": job_info.get('ats_profile'),
+                "retcode": job_info.get('retcode'),
+                "error_message": job_info.get('error_message'),
             },
             message="Job information retrieved"
         )
@@ -1416,8 +1507,7 @@ def custom_openapi():
         {
             "status": 200,
             "data": {...},
-            "message": "Success",
-            "error": null
+            "message": "Success"
         }
         ```
 

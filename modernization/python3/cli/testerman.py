@@ -156,6 +156,11 @@ class ApiClient:
             'username': 'cli',
             'groups': selected_groups or []
         }
+        if parameters:
+            data['session'] = [
+                {'key': key, 'value': value}
+                for key, value in parameters.items()
+            ]
         if ats_profile:
             data['ats_profile'] = ats_profile
         

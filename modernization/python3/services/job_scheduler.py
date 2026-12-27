@@ -15,13 +15,17 @@ Publishes events:
 """
 
 from typing import Dict, List, Optional, Any
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 import logging
 import asyncio
+import os
+import pickle
+import signal
+import sys
+import time
 import uuid
-import json
 
 from services.websocket_events import (
     EventManager,
@@ -48,27 +52,29 @@ class JobStatus(str, Enum):
     STOPPED = "stopped"
 
 
+TE_RETURN_CODE_OK = 0
+TE_RETURN_CODE_CANCELLED = 1
+TE_RETURN_CODE_OK_WITH_FAILED_TC = 4
+
+
 @dataclass
 class JobInfo:
-    """Job information and status with numeric persistence timestamps."""
+    """Job state and the result of its TE process."""
     job_id: str
     source: str  # ATS source code or campaign name
     username: str
     status: JobStatus = JobStatus.QUEUED
     created_timestamp: float = field(default_factory=lambda: datetime.now().timestamp())
-    started_timestamp: Optional[float] = None
-    completed_timestamp: Optional[float] = None
-    
-    # Execution details
-    test_cases: List[str] = field(default_factory=list)
-    verdicts: Dict[str, str] = field(default_factory=dict)  # test_case -> verdict
-    logs: List[str] = field(default_factory=list)
+    started_at: Optional[float] = None
+    stopped_at: Optional[float] = None
+    run_duration: Optional[float] = None
+    te_egg: Optional[str] = None
+    parameters: Dict[str, Any] = field(default_factory=dict)
+    groups: List[str] = field(default_factory=list)
+    retcode: Optional[int] = None
     error_message: Optional[str] = None
-    
-    # Scheduling
     scheduled_timestamp: Optional[float] = None
-    start_delay: float = 0.0  # Simulate execution delay
-    
+
     def to_dict(self) -> Dict[str, Any]:
         """Convert to a dictionary with numeric persistence timestamps."""
         return {
@@ -77,22 +83,20 @@ class JobInfo:
             "username": self.username,
             "status": self.status.value,
             "created_timestamp": self.created_timestamp,
-            "started_timestamp": self.started_timestamp,
-            "completed_timestamp": self.completed_timestamp,
-            "test_cases": self.test_cases,
-            "verdicts": self.verdicts,
+            "started_at": self.started_at,
+            "stopped_at": self.stopped_at,
+            "run_duration": self.run_duration,
+            "te_egg": self.te_egg,
+            "parameters": self.parameters,
+            "groups": self.groups,
+            "retcode": self.retcode,
             "error_message": self.error_message,
-            "progress": self._calculate_progress(),
         }
 
     def to_record(self) -> Dict[str, Any]:
         """Return all fields needed to restore this job after a restart."""
         record = self.to_dict()
-        record.update({
-            "scheduled_timestamp": self.scheduled_timestamp,
-            "logs": self.logs,
-            "start_delay": self.start_delay,
-        })
+        record["scheduled_timestamp"] = self.scheduled_timestamp
         return record
 
     @classmethod
@@ -101,6 +105,13 @@ class JobInfo:
         status = record.get("status", JobStatus.QUEUED.value)
         if not isinstance(status, JobStatus):
             status = JobStatus(status)
+        started_at = record.get("started_at", record.get("started_timestamp"))
+        stopped_at = record.get("stopped_at", record.get("completed_timestamp"))
+        run_duration = record.get("run_duration")
+        if run_duration is None and started_at is not None and stopped_at is not None:
+            run_duration = float(stopped_at - started_at)
+        elif run_duration is not None:
+            run_duration = float(run_duration)
         return cls(
             job_id=record["job_id"],
             source=record.get("source", record.get("ats_source", "")),
@@ -109,27 +120,16 @@ class JobInfo:
             created_timestamp=record.get(
                 "created_timestamp", datetime.now().timestamp()
             ),
-            started_timestamp=record.get("started_timestamp"),
-            completed_timestamp=record.get("completed_timestamp"),
-            test_cases=list(record.get("test_cases", [])),
-            verdicts=dict(record.get("verdicts", {})),
-            logs=list(record.get("logs", [])),
+            started_at=started_at,
+            stopped_at=stopped_at,
+            run_duration=run_duration,
+            te_egg=record.get("te_egg"),
+            parameters=dict(record.get("parameters", {}) or {}),
+            groups=list(record.get("groups", []) or []),
+            retcode=record.get("retcode"),
             error_message=record.get("error_message"),
             scheduled_timestamp=record.get("scheduled_timestamp"),
-            start_delay=record.get("start_delay", 0.0),
         )
-    
-    def _calculate_progress(self) -> int:
-        """Calculate job progress percentage"""
-        if not self.test_cases:
-            return 0
-        if self.status == JobStatus.COMPLETED or self.status == JobStatus.FAILED:
-            return 100
-        if self.status == JobStatus.RUNNING:
-            completed = len(self.verdicts)
-            total = len(self.test_cases)
-            return int((completed / total) * 100) if total > 0 else 0
-        return 0
 
 
 # ============================================================================
@@ -142,10 +142,14 @@ class JobScheduler:
     _instance: Optional['JobScheduler'] = None
     _lock = asyncio.Lock()
     
-    def __new__(cls, queue_store=None, on_change=None):
+    def __new__(cls, queue_store=None, on_change=None, max_concurrent_jobs=None):
         # A configured scheduler belongs to one job manager. Keep the
         # no-argument constructor as the singleton used by standalone users.
-        if queue_store is not None or on_change is not None:
+        if (
+            queue_store is not None
+            or on_change is not None
+            or max_concurrent_jobs is not None
+        ):
             instance = super().__new__(cls)
             instance._initialized = False
             return instance
@@ -154,10 +158,14 @@ class JobScheduler:
             cls._instance._initialized = False
         return cls._instance
     
-    def __init__(self, queue_store=None, on_change=None):
+    def __init__(
+        self, queue_store=None, on_change=None, max_concurrent_jobs=None
+    ):
         if self._initialized:
             if queue_store is not None:
                 self.configure_queue_store(queue_store, on_change)
+            if max_concurrent_jobs is not None:
+                self.max_concurrent_jobs = max(1, int(max_concurrent_jobs))
             return
         
         self._initialized = True
@@ -165,19 +173,14 @@ class JobScheduler:
         self.job_queue: asyncio.Queue = asyncio.Queue()
         self.running = True
         self._execution_task: Optional[asyncio.Task] = None
+        self._execution_tasks: List[asyncio.Task] = []
+        self.max_concurrent_jobs = max(
+            1, int(max_concurrent_jobs if max_concurrent_jobs is not None else 10)
+        )
         self.event_manager = EventManager.instance()
         self.queue_store = queue_store
         self.on_change = on_change
-        
-        # Mock test cases and verdicts for simulation
-        self.mock_test_cases = [
-            "test.initialization",
-            "test.configuration",
-            "test.main_flow",
-            "test.error_handling",
-            "test.cleanup",
-        ]
-        self.mock_verdicts = ["PASS", "PASS", "FAIL", "PASS", "PASS"]
+        self._processes: Dict[str, asyncio.subprocess.Process] = {}
 
         if queue_store is not None:
             self._load_persisted_jobs()
@@ -249,6 +252,9 @@ class JobScheduler:
         username: str = "api",
         start_at: Optional[float] = None,
         enqueue: bool = True,
+        te_egg: Optional[str] = None,
+        parameters: Optional[Dict[str, Any]] = None,
+        groups: Optional[List[str]] = None,
     ) -> JobInfo:
         """Register a job and optionally add it to the execution queue."""
         existing = self.queue_store.get(job_id) if self.queue_store else None
@@ -264,7 +270,9 @@ class JobScheduler:
                 if start_at is not None
                 else datetime.now().timestamp()
             ),
-            test_cases=self.mock_test_cases.copy(),
+            te_egg=te_egg or (existing or {}).get("te_egg"),
+            parameters=parameters if parameters is not None else (existing or {}).get("parameters", {}),
+            groups=groups if groups is not None else (existing or {}).get("groups", []),
         )
         self.jobs[job_id] = job
         self._persist_job(job)
@@ -293,13 +301,11 @@ class JobScheduler:
         else:
             for name in (
                 "source", "username", "status", "created_timestamp",
-                "started_timestamp", "completed_timestamp", "test_cases",
-                "verdicts", "logs", "error_message", "scheduled_timestamp",
-                "start_delay",
+                "started_at", "stopped_at", "run_duration", "te_egg",
+                "parameters", "groups", "retcode", "error_message",
+                "scheduled_timestamp",
             ):
                 setattr(job, name, getattr(updated, name))
-        if not job.test_cases:
-            job.test_cases = self.mock_test_cases.copy()
         self._persist_job(job)
         if job.status in (
             JobStatus.STOPPED, JobStatus.COMPLETED, JobStatus.FAILED,
@@ -381,90 +387,89 @@ class JobScheduler:
         return self._get_job(job_id)
     
     async def pause_job(self, job_id: str) -> bool:
-        """
-        Pause a running job.
-        
-        Args:
-            job_id: Job ID
-        
-        Returns:
-            True if paused successfully, False otherwise
-        """
+        """Pause a running TE process, if the platform supports it."""
         job = self._get_job(job_id)
-        if not job or job.status != JobStatus.RUNNING:
+        process = self._processes.get(job_id)
+        if not job or job.status != JobStatus.RUNNING or process is None:
             return False
-        
+        if process.returncode is not None:
+            return False
+        process.send_signal(signal.SIGSTOP)
         job.status = JobStatus.PAUSED
         self._persist_job(job)
-        
-        # Publish paused event
         await publish_job_event(
-            EventType.JOB_PAUSED,
-            job_id=0,
-            data={"job_id": job_id, "progress": job._calculate_progress()}
+            EventType.JOB_PAUSED, job_id=0, data={"job_id": job_id}
         )
-        
         logger.info(f"Job '{job_id}' paused")
         return True
     
     async def resume_job(self, job_id: str) -> bool:
-        """
-        Resume a paused job.
-        
-        Args:
-            job_id: Job ID
-        
-        Returns:
-            True if resumed successfully, False otherwise
-        """
+        """Resume a paused TE process."""
         job = self._get_job(job_id)
-        if not job or job.status != JobStatus.PAUSED:
+        process = self._processes.get(job_id)
+        if not job or job.status != JobStatus.PAUSED or process is None:
             return False
-        
+        if process.returncode is not None:
+            return False
+        process.send_signal(signal.SIGCONT)
         job.status = JobStatus.RUNNING
         self._persist_job(job)
-        
-        # Publish resumed event
         await publish_job_event(
-            EventType.JOB_RESUMED,
-            job_id=0,
-            data={"job_id": job_id, "progress": job._calculate_progress()}
+            EventType.JOB_RESUMED, job_id=0, data={"job_id": job_id}
         )
-        
         logger.info(f"Job '{job_id}' resumed")
         return True
     
     async def stop_job(self, job_id: str) -> bool:
-        """
-        Stop a running job.
-        
-        Args:
-            job_id: Job ID
-        
-        Returns:
-            True if stopped successfully, False otherwise
-        """
+        """Stop a queued job or terminate its running TE process."""
         job = self._get_job(job_id)
-        if not job or job.status not in (JobStatus.QUEUED, JobStatus.RUNNING, JobStatus.PAUSED):
+        if not job or job.status not in (
+            JobStatus.QUEUED, JobStatus.RUNNING, JobStatus.PAUSED
+        ):
             return False
-        
-        job.status = JobStatus.STOPPED
-        job.completed_timestamp = datetime.now().timestamp()
-        self._persist_job(job)
         self._remove_from_queue(job_id)
-        
-        # Publish stopped event
+        process = self._processes.get(job_id)
+        if process is not None and process.returncode is None:
+            if job.status == JobStatus.PAUSED:
+                process.send_signal(signal.SIGCONT)
+            process.terminate()
+            try:
+                await asyncio.wait_for(process.wait(), timeout=5)
+            except asyncio.TimeoutError:
+                process.kill()
+                await process.wait()
+        job.status = JobStatus.STOPPED
+        job.retcode = process.returncode if process is not None else job.retcode
+        self._finish_te(job)
+        self._persist_job(job)
         await publish_job_event(
             EventType.JOB_STOPPED,
             job_id=0,
-            data={
-                "job_id": job_id,
-                "username": job.username,
-                "reason": "Manual stop",
-            }
+            data={"job_id": job_id, "username": job.username, "retcode": job.retcode},
         )
-        
         logger.info(f"Job '{job_id}' stopped")
+        return True
+
+    async def cancel_job(self, job_id: str) -> bool:
+        """Cancel a queued job or request cancellation of its TE process."""
+        job = self._get_job(job_id)
+        if not job or job.status not in (
+            JobStatus.QUEUED, JobStatus.RUNNING, JobStatus.PAUSED
+        ):
+            return False
+        self._remove_from_queue(job_id)
+        process = self._processes.get(job_id)
+        if process is not None and process.returncode is None:
+            if job.status == JobStatus.PAUSED:
+                process.send_signal(signal.SIGCONT)
+            process.send_signal(signal.SIGINT)
+        job.status = JobStatus.STOPPED
+        self._persist_job(job)
+        await publish_job_event(
+            EventType.JOB_STOPPED,
+            job_id=0,
+            data={"job_id": job_id, "username": job.username, "retcode": job.retcode},
+        )
         return True
     
     async def list_jobs(
@@ -501,190 +506,165 @@ class JobScheduler:
         return jobs[offset:offset+limit], total
     
     async def start_execution_loop(self) -> None:
-        """
-        Start the background job execution loop.
-        Should be called once during startup.
-        """
-        if self._execution_task:
+        """Start a worker pool that executes queued jobs concurrently."""
+        if self._execution_task is not None and not self._execution_task.done():
             return
-        
-        self._execution_task = asyncio.create_task(self._execution_loop())
-        logger.info("Job execution loop started")
+
+        self.running = True
+        self._execution_tasks = [
+            asyncio.create_task(self._execution_loop())
+            for _ in range(self.max_concurrent_jobs)
+        ]
+        self._execution_task = self._execution_tasks[0]
+        logger.info(
+            "Job execution loop started with %d workers",
+            self.max_concurrent_jobs,
+        )
     
     async def stop_execution_loop(self) -> None:
-        """Stop the background job execution loop."""
+        """Stop all scheduler workers and wait for them to finish."""
         self.running = False
-        if self._execution_task:
-            await self._execution_task
+        tasks = self._execution_tasks
+        if not tasks and self._execution_task is not None:
+            tasks = [self._execution_task]
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._execution_tasks = []
+        self._execution_task = None
         logger.info("Job execution loop stopped")
     
     async def _execution_loop(self) -> None:
-        """Background loop that processes queued jobs"""
+        """Consume and execute queued jobs until the scheduler is stopped."""
         while self.running:
             try:
-                # Wait for job or timeout
-                try:
-                    job_id = await asyncio.wait_for(self.job_queue.get(), timeout=1.0)
-                except asyncio.TimeoutError:
-                    continue
-                
-                # Execute job
+                job_id = await self.job_queue.get()
+                if not self.running:
+                    break
                 await self._execute_job(job_id)
-                
+            except asyncio.CancelledError:
+                raise
             except Exception as e:
                 logger.exception(f"Error in job execution loop: {e}")
     
+    @staticmethod
+    def _finish_te(job: JobInfo) -> None:
+        """Record when the TE ended and its total execution duration."""
+        if job.started_at is None or job.stopped_at is not None:
+            return
+        job.stopped_at = time.time()
+        job.run_duration = job.stopped_at - job.started_at
+
+    def _te_command(self, job: JobInfo) -> List[str]:
+        """Build the command used to execute a generated TE egg."""
+        if not job.te_egg:
+            raise ValueError(f"Job '{job.job_id}' has no TE egg")
+        command = [sys.executable, job.te_egg]
+        input_file = os.path.join(
+            os.path.dirname(os.path.abspath(job.te_egg)), 'input.session'
+        )
+        output_file = os.path.join(
+            os.path.dirname(os.path.abspath(job.te_egg)), 'output.session'
+        )
+        with open(input_file, 'wb') as stream:
+            pickle.dump(job.parameters, stream)
+        command.extend([
+            '--input-session-filename', input_file,
+            '--output-session-filename', output_file,
+        ])
+        if job.groups:
+            command.extend(['--groups', ','.join(job.groups)])
+        return command
+
     async def _execute_job(self, job_id: str) -> None:
-        """
-        Execute a single job.
-        
-        Args:
-            job_id: Job ID to execute
-        """
+        """Run one TE process and derive the job state from its retcode."""
         job = self._get_job(job_id)
         if not job:
             logger.warning(f"Job '{job_id}' not found")
             return
-        
         try:
-            # Check if scheduled start time has passed
             if job.scheduled_timestamp:
-                now = datetime.now().timestamp()
-                if now < job.scheduled_timestamp:
-                    # Re-queue and wait
-                    await asyncio.sleep(1.0)
-                    await self.job_queue.put(job_id)
-                    return
-            
-            # Update status to running
+                delay = job.scheduled_timestamp - datetime.now().timestamp()
+                if delay > 0:
+                    await asyncio.sleep(delay)
+            if not self.running or job.status == JobStatus.STOPPED:
+                return
+
             job.status = JobStatus.RUNNING
-            job.started_timestamp = datetime.now().timestamp()
+            job.started_at = None
+            job.stopped_at = None
+            job.run_duration = None
             self._persist_job(job)
-            
-            # Publish running event
             await publish_job_event(
                 EventType.JOB_RUNNING,
+                job_id=0,
+                data={"job_id": job_id, "username": job.username},
+            )
+            logger.info(f"Job '{job_id}' execution started")
+
+            process = await asyncio.create_subprocess_exec(
+                *self._te_command(job),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            self._processes[job_id] = process
+            job.started_at = time.time()
+            self._persist_job(job)
+            stdout, stderr = await process.communicate()
+            job.retcode = process.returncode
+            if stdout:
+                logger.info("Job '%s' TE output:\n%s", job_id, stdout.decode(errors='replace'))
+            if stderr:
+                logger.error("Job '%s' TE errors:\n%s", job_id, stderr.decode(errors='replace'))
+
+            if job.status == JobStatus.STOPPED:
+                self._finish_te(job)
+                self._persist_job(job)
+                return
+            if job.retcode in (TE_RETURN_CODE_OK, TE_RETURN_CODE_OK_WITH_FAILED_TC):
+                job.status = JobStatus.COMPLETED
+                event_type = EventType.JOB_COMPLETED
+            elif job.retcode == TE_RETURN_CODE_CANCELLED:
+                job.status = JobStatus.STOPPED
+                event_type = EventType.JOB_STOPPED
+            else:
+                job.status = JobStatus.FAILED
+                job.error_message = f"TE exited with retcode {job.retcode}"
+                event_type = EventType.JOB_FAILED
+            self._finish_te(job)
+            self._persist_job(job)
+            await publish_job_event(
+                event_type,
                 job_id=0,
                 data={
                     "job_id": job_id,
                     "username": job.username,
-                    "test_count": len(job.test_cases),
-                }
+                    "retcode": job.retcode,
+                    "error_message": job.error_message,
+                },
             )
-            
-            logger.info(f"Job '{job_id}' execution started")
-            
-            # Execute test cases
-            for i, test_case in enumerate(job.test_cases):
-                if job.status != JobStatus.RUNNING:
-                    # Job was paused or stopped
-                    logger.info(f"Job '{job_id}' execution halted")
-                    return
-                
-                # Simulate test execution with delay
-                await asyncio.sleep(0.5)
-                
-                # Publish test started event
-                await publish_job_event(
-                    EventType.TEST_CASE_STARTED,
-                    job_id=0,
-                    data={
-                        "job_id": job_id,
-                        "test_case": test_case,
-                        "test_number": i + 1,
-                        "total_tests": len(job.test_cases),
-                    }
-                )
-                
-                # Simulate test execution
-                await asyncio.sleep(1.0)
-                
-                # Generate verdict
-                verdict = self.mock_verdicts[i % len(self.mock_verdicts)]
-                job.verdicts[test_case] = verdict
-                self._persist_job(job)
-                
-                # Publish verdict event
-                verdict_event_type = {
-                    "PASS": EventType.TEST_VERDICT_PASSED,
-                    "FAIL": EventType.TEST_VERDICT_FAILED,
-                    "ERROR": EventType.TEST_VERDICT_ERROR,
-                    "INCONC": EventType.TEST_VERDICT_INCONC,
-                }.get(verdict, EventType.TEST_VERDICT_INCONC)
-                
-                await publish_job_event(
-                    verdict_event_type,
-                    job_id=0,
-                    data={
-                        "job_id": job_id,
-                        "test_case": test_case,
-                        "verdict": verdict,
-                        "progress": job._calculate_progress(),
-                    }
-                )
-                
-                # Publish test completed event
-                await publish_job_event(
-                    EventType.TEST_CASE_COMPLETED,
-                    job_id=0,
-                    data={
-                        "job_id": job_id,
-                        "test_case": test_case,
-                        "verdict": verdict,
-                    }
-                )
-                
-                logger.info(f"Test '{test_case}' completed with verdict: {verdict}")
-            
-            # Check for failures
-            has_failed = any(v != "PASS" for v in job.verdicts.values())
-            
-            if has_failed:
-                job.status = JobStatus.FAILED
-                job.error_message = "One or more test cases failed"
-                job.completed_timestamp = datetime.now().timestamp()
-                self._persist_job(job)
-                
-                # Publish failed event
-                await publish_job_event(
-                    EventType.JOB_FAILED,
-                    job_id=0,
-                    data={
-                        "job_id": job_id,
-                        "username": job.username,
-                        "error_message": job.error_message,
-                        "failed_tests": [t for t, v in job.verdicts.items() if v != "PASS"],
-                    }
-                )
-                
-                logger.error(f"Job '{job_id}' execution failed")
-            else:
-                job.status = JobStatus.COMPLETED
-                job.completed_timestamp = datetime.now().timestamp()
-                self._persist_job(job)
-                
-                # Publish completed event
-                await publish_job_event(
-                    EventType.JOB_COMPLETED,
-                    job_id=0,
-                    data={
-                        "job_id": job_id,
-                        "username": job.username,
-                        "test_count": len(job.test_cases),
-                        "passed_count": sum(1 for v in job.verdicts.values() if v == "PASS"),
-                    }
-                )
-                
-                logger.info(f"Job '{job_id}' execution completed successfully")
-        
+            logger.info(
+                "Job '%s' execution finished with retcode %s",
+                job_id, job.retcode,
+            )
+        except asyncio.CancelledError:
+            process = self._processes.get(job_id)
+            if process is not None and process.returncode is None:
+                process.terminate()
+                await process.wait()
+            job.retcode = process.returncode if process is not None else job.retcode
+            job.status = JobStatus.STOPPED
+            self._finish_te(job)
+            self._persist_job(job)
+            raise
         except Exception as e:
             logger.exception(f"Error executing job '{job_id}': {e}")
             job.status = JobStatus.FAILED
             job.error_message = str(e)
-            job.completed_timestamp = datetime.now().timestamp()
+            self._finish_te(job)
             self._persist_job(job)
-            
-            # Publish failed event
             await publish_job_event(
                 EventType.JOB_FAILED,
                 job_id=0,
@@ -692,8 +672,10 @@ class JobScheduler:
                     "job_id": job_id,
                     "username": job.username,
                     "error_message": job.error_message,
-                }
+                },
             )
+        finally:
+            self._processes.pop(job_id, None)
 
 
 # ============================================================================

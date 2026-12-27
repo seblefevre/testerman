@@ -315,17 +315,13 @@ def test_scheduler_persists_state_changes_and_reloads_queue(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_scheduler_pause_resume_and_stop_are_persisted(tmp_path):
+async def test_scheduler_stop_is_persisted(tmp_path):
     store = JobQueueStore(str(tmp_path / "queue.sqlite"))
     scheduler = JobScheduler(queue_store=store)
     job = scheduler.register_job("job-async", "source", enqueue=False)
     job.status = JobStatus.RUNNING
     scheduler._persist_job(job)
 
-    assert await scheduler.pause_job(job.job_id)
-    assert store.get(job.job_id)["status"] == "paused"
-    assert await scheduler.resume_job(job.job_id)
-    assert store.get(job.job_id)["status"] == "running"
     assert await scheduler.stop_job(job.job_id)
     assert store.get(job.job_id)["status"] == "stopped"
 

@@ -255,30 +255,14 @@ class TestJobSchedulerEvents:
         assert job.username == "testuser"
     
     @pytest.mark.asyncio
-    async def test_pause_and_resume_job(self):
-        """Should pause and resume jobs"""
+    async def test_pause_requires_a_running_process(self):
+        """A job without a TE process cannot be paused."""
         scheduler = JobScheduler()
-        
-        job_id = await scheduler.schedule_job(
-            source="test { test := 1; }",
-        )
-        
-        # Manually set to RUNNING for testing
+        job_id = await scheduler.schedule_job(source="test { test := 1; }")
         job = await scheduler.get_job_status(job_id)
         job.status = JobStatus.RUNNING
-        
-        # Pause
-        result = await scheduler.pause_job(job_id)
-        assert result
-        
-        job = await scheduler.get_job_status(job_id)
-        assert job.status == JobStatus.PAUSED
-        
-        # Resume
-        result = await scheduler.resume_job(job_id)
-        assert result
-        
-        job = await scheduler.get_job_status(job_id)
+
+        assert not await scheduler.pause_job(job_id)
         assert job.status == JobStatus.RUNNING
     
     @pytest.mark.asyncio
