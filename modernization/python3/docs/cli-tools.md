@@ -52,7 +52,17 @@ Submit a test:
 ```bash
 testerman ats run tests/my_test.py --name "Smoke Tests"
 testerman ats run tests/my_test.py --param user=admin --param env=prod
+testerman ats run tests/my_test.py -w  # Watch job states and logs
+testerman ats run tests/my_test.py -wl # Watch logs only
+testerman ats run tests/my_test.py -wj # Watch job events only
 ```
+
+With `-w`, the command prints the submission result, then streams both job-state
+changes and log events until the job reaches a terminal state or Ctrl+C is pressed.
+Adding `-l` (or `--logs-only`) restricts the stream to logs; `-wj` (or
+`-w -j` / `--job-events-only`) restricts it to job events. `-wl` and `-wj` are
+equivalent to their separated forms. Without `-w`, either filter has no effect.
+`-l` and `-j` are mutually exclusive and produce a CLI parsing error together.
 
 List jobs:
 ```bash
@@ -69,8 +79,16 @@ testerman job status job_001
 View job logs:
 ```bash
 testerman job logs job_001
-testerman job watch job_001  # Real-time monitoring via WebSocket
+testerman job logs job_001 -w  # Print current logs, then follow new logs
 ```
+
+Watch job state changes only (queued, running, paused, completed, failed, stopped):
+```bash
+testerman job watch job_001
+```
+
+Both watch commands stop on Ctrl+C. Log watching also stops automatically when
+the job reaches a terminal state.
 
 Cancel a job:
 ```bash
@@ -464,21 +482,24 @@ Server responds with job_id and status
 OutputFormatter displays result to user
 ```
 
-**Live Log Streaming (testerman watch via WebSocket)**:
+**Live Log and State Streaming (WebSocket)**:
 
 ```
-User runs: testerman job watch job_001
+User runs: testerman job logs job_001 -w
            ↓
-WebSocketClient opens ws://server:8080/ws/jobs/job_001/logs
+WebSocketClient subscribes to log events for job_001
            ↓
-Server sends log frames via WebSocket
+Client prints the current log snapshot, then new log events
            ↓
-Client receives and displays each line
-           ↓
-User sees real-time log output
-           ↓
-Ctrl+C closes connection gracefully
+Ctrl+C or a terminal job state closes the connection gracefully
 ```
+
+`testerman job watch job_001` uses the same event stream with a job-state
+filter. It prints state transitions only and never prints log messages.
+`testerman ats run <ats-file> -w` subscribes to both categories after submitting
+the job and prints job states and logs in one stream. Use `-wl` to print only
+the current log snapshot and subsequent log events, or `-wj` to print only job
+state transitions. Both modes still stop on a terminal job state.
 
 **Server Administration (testermanctl)**:
 

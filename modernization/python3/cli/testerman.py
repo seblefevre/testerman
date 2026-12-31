@@ -7,10 +7,14 @@ Users use this to submit tests, query results, and monitor execution.
 
 Usage:
     testerman ats run <ats-file>              # Run an ATS file
+    testerman ats run <ats-file> -w           # Run and watch job states and logs
+    testerman ats run <ats-file> -wl          # Run and watch logs only
+    testerman ats run <ats-file> -wj          # Run and watch job events only
     testerman ats info <ats-file>             # Get ATS file info (profile, metadata)
     testerman job list                        # List jobs
     testerman job status <job-id>             # Get job status
-    testerman job watch <job-id>              # Watch job execution
+    testerman job logs <job-id> -w            # Follow job logs
+    testerman job watch <job-id>              # Watch job state changes
     testerman job cancel <job-id>             # Cancel a job
     testerman server status                   # Get server status
     testerman config show                     # Show configuration
@@ -29,12 +33,25 @@ import os
 import json
 import argparse
 import configparser
-import socket
 import time
+import uuid
 from pathlib import Path
 from datetime import datetime
 from typing import Dict, List, Optional, Any
-from urllib.parse import urlparse, urljoin
+from urllib.parse import urlencode, urlparse, urljoin, urlunparse
+
+
+TERMINAL_JOB_EVENTS = frozenset({'job.completed', 'job.failed', 'job.stopped'})
+TERMINAL_STATUSES = frozenset({'completed', 'failed', 'stopped'})
+LOG_EVENT_TYPES = frozenset({
+    'log.message', 'log.debug', 'log.warning', 'log.error',
+    'job.completed', 'job.failed', 'job.stopped',
+})
+JOB_EVENT_TYPES = frozenset({
+    'job.queued', 'job.running', 'job.paused', 'job.resumed',
+    'job.completed', 'job.failed', 'job.stopped',
+})
+JOB_AND_LOG_EVENT_TYPES = JOB_EVENT_TYPES | LOG_EVENT_TYPES
 
 
 def _output(data: Any, use_json: bool, sort_keys: bool = False) -> None:
@@ -390,125 +407,80 @@ class ApiClient:
 # ============================================================================
 
 class WebSocketClient:
-    """Simple WebSocket client for streaming logs"""
-    
+    """Small synchronous WebSocket client for CLI event streams."""
+
+    TERMINAL_JOB_EVENTS = TERMINAL_JOB_EVENTS
+    TERMINAL_STATUSES = TERMINAL_STATUSES
+    LOG_EVENT_TYPES = LOG_EVENT_TYPES
+    JOB_EVENT_TYPES = JOB_EVENT_TYPES
+    JOB_AND_LOG_EVENT_TYPES = JOB_AND_LOG_EVENT_TYPES
+
     def __init__(self, url: str, timeout: int = 30):
-        """Initialize WebSocket client"""
         self.url = url
         self.timeout = timeout
         self.socket = None
-    
+
     def connect(self):
-        """Connect to WebSocket"""
-        parsed = urlparse(self.url)
-        
-        # Handle ws:// vs http://
-        if self.url.startswith('ws://'):
-            port = parsed.port or 80
-            is_secure = False
-        elif self.url.startswith('wss://'):
-            port = parsed.port or 443
-            is_secure = True
-        else:
-            raise Exception("Invalid WebSocket URL")
-        
+        """Connect using the installed websockets synchronous client."""
+        from websockets.sync.client import connect
+
         try:
-            self.socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            self.socket.settimeout(self.timeout)
-            self.socket.connect((parsed.hostname, port))
-            
-            # Send WebSocket handshake
-            path = parsed.path or '/'
-            if parsed.query:
-                path += f'?{parsed.query}'
-            
-            handshake = (
-                f"GET {path} HTTP/1.1\r\n"
-                f"Host: {parsed.hostname}:{port}\r\n"
-                f"Upgrade: websocket\r\n"
-                f"Connection: Upgrade\r\n"
-                f"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
-                f"Sec-WebSocket-Version: 13\r\n"
-                f"\r\n"
+            self.socket = connect(
+                self.url,
+                open_timeout=self.timeout,
+                close_timeout=self.timeout,
+                ping_interval=None,
             )
-            
-            self.socket.sendall(handshake.encode('utf-8'))
-            
-            # Read response
-            response = b''
-            while b'\r\n\r\n' not in response:
-                chunk = self.socket.recv(1024)
-                if not chunk:
-                    raise Exception("Connection closed during handshake")
-                response += chunk
-        
         except Exception as e:
-            if self.socket:
-                self.socket.close()
+            self.socket = None
             raise Exception(f"Failed to connect to WebSocket: {e}")
-    
-    def receive_message(self) -> Optional[str]:
-        """Receive a message from WebSocket"""
+
+    def receive_message(self, timeout: float = 1.0) -> Optional[str]:
+        """Return the next text message, or None when the stream closes.
+
+        A zero timeout is non-blocking and returns an empty string when no
+        message is ready. This lets the CLI drain events queued while it reads
+        the current log snapshot.
+        """
+        if self.socket is None:
+            return None
         try:
-            if not self.socket:
-                return None
-            
-            # Simple frame parsing (simplified for text messages)
-            frame = b''
-            
-            # Read frame header
-            header = self.socket.recv(2)
-            if not header or len(header) < 2:
-                return None
-            
-            opcode = header[0] & 0x0f
-            has_mask = (header[1] & 0x80) != 0
-            payload_len = header[1] & 0x7f
-            
-            # Read extended payload length if needed
-            if payload_len == 126:
-                ext_len = self.socket.recv(2)
-                payload_len = (ext_len[0] << 8) | ext_len[1]
-            elif payload_len == 127:
-                ext_len = self.socket.recv(8)
-                payload_len = 0
-                for i in range(8):
-                    payload_len = (payload_len << 8) | ext_len[i]
-            
-            # Read mask if present
-            if has_mask:
-                mask = self.socket.recv(4)
-            
-            # Read payload
-            payload = b''
-            while len(payload) < payload_len:
-                chunk = self.socket.recv(min(1024, payload_len - len(payload)))
-                if not chunk:
-                    break
-                payload += chunk
-            
-            # Unmask if needed
-            if has_mask:
-                unmasked = bytearray(payload)
-                for i in range(len(unmasked)):
-                    unmasked[i] ^= mask[i % 4]
-                payload = bytes(unmasked)
-            
-            # Return as text
-            return payload.decode('utf-8', errors='replace')
-        
-        except socket.timeout:
+            message = self.socket.recv(timeout=timeout)
+        except TimeoutError:
+            return ''
+        except Exception:
             return None
-        except Exception as e:
-            return None
-    
+        if isinstance(message, bytes):
+            return message.decode('utf-8', errors='replace')
+        return message
+
     def close(self):
-        """Close WebSocket connection"""
-        if self.socket:
+        """Close the WebSocket connection."""
+        if self.socket is not None:
             try:
                 self.socket.close()
-            except:
+            except Exception:
                 pass
+            self.socket = None
+
+    @classmethod
+    def events_url(
+        cls, server_url: str, job_id: str, event_types: set,
+        client_id: str = 'testerman-cli',
+    ) -> str:
+        """Build a TESTERMAN-EVENTS URL for one job and event category."""
+        parsed = urlparse(server_url)
+        scheme = {'http': 'ws', 'https': 'wss'}.get(parsed.scheme, parsed.scheme)
+        if scheme not in ('ws', 'wss'):
+            raise ValueError(f"Unsupported server URL: {server_url}")
+        path = parsed.path.rstrip('/') + '/ws'
+        query = urlencode({
+            'client_id': client_id,
+            'job_ids': job_id,
+            'event_types': ','.join(sorted(event_types)),
+            'history': '0',
+        })
+        return urlunparse((scheme, parsed.netloc, path, '', query, ''))
 
 
 # ============================================================================
@@ -593,8 +565,43 @@ class Commands:
                 selected_groups=args.groups.split(',') if args.groups else None,
                 ats_profile=args.ats_profile
             )
-            _output(result.get('data', result), args.json)
-            return 0
+            data = result.get('data', result)
+            logs_only = getattr(args, 'logs_only', False)
+            job_events_only = getattr(args, 'job_events_only', False)
+            if not getattr(args, 'watch', False):
+                # ``-l`` and ``-j`` are meaningful only together with ``-w``.
+                _output(data, args.json)
+                return 0
+
+            job_id = data.get('job_id') if isinstance(data, dict) else None
+            if not job_id:
+                raise Exception('Server response did not include a job ID')
+            _output(data, args.json)
+            if logs_only:
+                # Match ``job logs -w``: print the current snapshot, then only
+                # new log records. Terminal job events still stop the stream.
+                return self._watch_events(
+                    job_id,
+                    LOG_EVENT_TYPES,
+                    self._print_log_event,
+                    initial_log_reader=lambda: self.client.get_job_logs(job_id),
+                )
+            if job_events_only:
+                # Do not read or print the log snapshot in this mode.
+                return self._watch_events(
+                    job_id,
+                    JOB_EVENT_TYPES,
+                    self._print_job_event,
+                    print_terminal=True,
+                )
+
+            return self._watch_events(
+                job_id,
+                JOB_AND_LOG_EVENT_TYPES,
+                self._print_job_and_log_event,
+                print_terminal=True,
+                initial_log_reader=lambda: self.client.get_job_logs(job_id),
+            )
         
         except Exception as e:
             print(f"Error: {e}", file=sys.stderr)
@@ -626,16 +633,211 @@ class Commands:
             return 1
     
     def cmd_job_logs(self, args):
-        """Get job logs"""
+        """Print current logs, optionally following new log events."""
         try:
-            logs = self.client.get_job_logs(args.job_id)
-            print(logs)
-            return 0
-        
+            job_id = self._resolve_job_id(args.job_id)
+            if not getattr(args, 'watch', False):
+                self._print_logs(self.client.get_job_logs(job_id))
+                return 0
+
+            status = self._job_status(job_id)
+            if status in TERMINAL_STATUSES:
+                self._print_logs(self.client.get_job_logs(job_id))
+                return 0
+
+            # Connect before reading the snapshot. Events published during the
+            # REST read are buffered by the WebSocket and handled afterwards.
+            return self._watch_events(
+                job_id,
+                LOG_EVENT_TYPES,
+                self._print_log_event,
+                initial_log_reader=lambda: self.client.get_job_logs(job_id),
+            )
         except Exception as e:
             print(f"Error: {e}", file=sys.stderr)
             return 1
-    
+
+    @staticmethod
+    def _print_logs(logs: Optional[str]) -> None:
+        """Print a complete log snapshot without adding a blank line."""
+        if logs:
+            print(logs, end='' if logs.endswith('\n') else '\n', flush=True)
+
+    def _resolve_job_id(self, job_id: str) -> str:
+        """Resolve the CLI's ``latest`` alias through the management API."""
+        if job_id != 'latest':
+            return job_id
+        result = self.client.get_job_status(job_id)
+        data = result.get('data', result)
+        resolved = data.get('job_id')
+        if not resolved:
+            raise Exception('Unable to resolve latest job ID')
+        return resolved
+
+    def _job_status(self, job_id: str) -> Optional[str]:
+        """Return the current job status, if available."""
+        result = self.client.get_job_status(job_id)
+        data = result.get('data', result)
+        return data.get('status')
+
+    @staticmethod
+    def _print_log_event(event: Dict[str, Any]) -> None:
+        """Print one TE-LOG event without adding another JSON envelope."""
+        data = event.get('data', event)
+        if isinstance(data, dict) and 'event' in data:
+            print(json.dumps(data, ensure_ascii=False, separators=(',', ':')), flush=True)
+        elif isinstance(data, dict) and 'message' in data:
+            print(data['message'], flush=True)
+        else:
+            print(json.dumps(data, ensure_ascii=False), flush=True)
+
+    @staticmethod
+    def _print_job_event(event: Dict[str, Any]) -> None:
+        """Print one job-state event in the CLI's state-watch format."""
+        event_type = event.get('type', '')
+        status = event_type.removeprefix('job.')
+        print(f"{event.get('timestamp', '')} {status}", flush=True)
+
+    @classmethod
+    def _print_job_and_log_event(cls, event: Dict[str, Any]) -> None:
+        """Print either a job-state event or a log event."""
+        if event.get('type', '').startswith('job.'):
+            cls._print_job_event(event)
+        else:
+            cls._print_log_event(event)
+
+    @staticmethod
+    def _log_key(value: Any) -> Optional[str]:
+        """Return a key only for timestamped JSON log records.
+
+        TE-LOG records have a ``ts`` field, which distinguishes a record in
+        the snapshot from a later identical message. Untimestamped messages
+        are not deduplicated because identical messages can be legitimate.
+        """
+        if not isinstance(value, dict) or 'ts' not in value:
+            return None
+        try:
+            return json.dumps(
+                value, ensure_ascii=False, sort_keys=True,
+                separators=(',', ':'), allow_nan=False,
+            )
+        except (TypeError, ValueError):
+            return None
+
+    @classmethod
+    def _current_log_keys(cls, logs: Optional[str]) -> Dict[str, int]:
+        """Count timestamped JSON records in the snapshot read before streaming."""
+        keys: Dict[str, int] = {}
+        if not logs:
+            return keys
+        for line in logs.splitlines():
+            try:
+                record = json.loads(line)
+            except (json.JSONDecodeError, TypeError):
+                continue
+            key = cls._log_key(record)
+            if key is not None:
+                keys[key] = keys.get(key, 0) + 1
+        return keys
+
+    @staticmethod
+    def _drain_events(ws: WebSocketClient) -> List[str]:
+        """Collect events queued while the current log snapshot was read."""
+        messages = []
+        while True:
+            message = ws.receive_message(timeout=0)
+            if message is None or not message:
+                break
+            messages.append(message)
+        return messages
+
+    def _watch_events(
+        self, job_id: str, event_types: set, printer,
+        print_terminal: bool = False, initial_log_reader=None,
+    ) -> int:
+        """Follow one job's events until a terminal state or Ctrl+C."""
+        ws = WebSocketClient(
+            WebSocketClient.events_url(
+                self.config.get_server_url(), job_id, event_types,
+                client_id=f'testerman-cli-{uuid.uuid4().hex}',
+            ),
+            timeout=self.config.get_timeout(),
+        )
+        try:
+            ws.connect()
+            initial_messages = []
+            snapshot_keys = {}
+            snapshot_end = None
+            if initial_log_reader is not None:
+                # TE-LOG appends to the file before publishing the event. Take
+                # the cutoff before reading so events published during the REST
+                # read are not mistaken for records in the snapshot.
+                snapshot_end = time.time()
+                logs = initial_log_reader()
+                self._print_logs(logs)
+                initial_messages = self._drain_events(ws)
+                snapshot_keys = self._current_log_keys(logs)
+
+            def handle_message(message: str, initializing: bool = False) -> bool:
+                """Handle one event; return True when watching should stop."""
+                try:
+                    event = json.loads(message)
+                except json.JSONDecodeError:
+                    return False
+                if not isinstance(event, dict):
+                    return False
+                event_type = event.get('type')
+                if event_type not in event_types:
+                    return False
+                event_job_id = event.get('job_id')
+                if event_job_id is not None and event_job_id != job_id:
+                    return False
+                if event_type in TERMINAL_JOB_EVENTS:
+                    if print_terminal:
+                        printer(event)
+                    return True
+                if snapshot_keys:
+                    event_timestamp = event.get('timestamp')
+                    is_snapshot_event = (
+                        isinstance(event_timestamp, (int, float))
+                        and snapshot_end is not None
+                        and event_timestamp <= snapshot_end
+                    ) or (initializing and event_timestamp is None)
+                    if is_snapshot_event:
+                        key = self._log_key(event.get('data', event))
+                        if key is not None and snapshot_keys.get(key, 0):
+                            snapshot_keys[key] -= 1
+                            return False
+                printer(event)
+                return False
+
+            for message in initial_messages:
+                if handle_message(message, initializing=True):
+                    return 0
+
+            while True:
+                message = ws.receive_message()
+                if message is None:
+                    return 0
+                if not message:
+                    # A terminal event can be missed while connecting. Check the
+                    # REST status on receive timeouts so watching still ends.
+                    try:
+                        if self._job_status(job_id) in TERMINAL_STATUSES:
+                            return 0
+                    except Exception:
+                        # The event stream remains authoritative if a status
+                        # request is temporarily unavailable.
+                        pass
+                    continue
+                if handle_message(message):
+                    return 0
+        except KeyboardInterrupt:
+            print('\nStream ended.', file=sys.stderr)
+            return 130
+        finally:
+            ws.close()
+
     def cmd_job_cancel(self, args):
         """Cancel a job"""
         try:
@@ -648,52 +850,16 @@ class Commands:
             return 1
     
     def cmd_job_watch(self, args):
-        """Watch job logs in real-time via WebSocket"""
-        # Convert server URL to WebSocket
-        server_url = self.config.get_server_url()
-        if server_url.startswith('http://'):
-            ws_url = server_url.replace('http://', 'ws://', 1)
-        elif server_url.startswith('https://'):
-            ws_url = server_url.replace('https://', 'wss://', 1)
-        else:
-            ws_url = f"ws://{server_url}"
-        
-        ws_url = f"{ws_url.rstrip('/')}/ws?client_id=testerman-cli&job_ids={args.job_id}&history=0"
-        
+        """Watch job state transitions, not log messages."""
         try:
-            ws = WebSocketClient(ws_url, timeout=self.config.get_timeout())
-            print(f"Connecting to job logs stream...")
-            ws.connect()
-            
-            print(f"Watching job {args.job_id} (Ctrl+C to stop):")
-            print("─" * 60)
-            
-            try:
-                while True:
-                    message = ws.receive_message()
-                    if message is None:
-                        break
-                    
-                    # Try to parse as JSON
-                    try:
-                        data = json.loads(message)
-                        if 'line' in data:
-                            print(data['line'], end='')
-                        else:
-                            print(message)
-                    except:
-                        print(message, end='')
-                    
-                    sys.stdout.flush()
-            
-            except KeyboardInterrupt:
-                print("\nStream ended.", file=sys.stderr)
-            
-            finally:
-                ws.close()
-            
-            return 0
-        
+            job_id = self._resolve_job_id(args.job_id)
+            if self._job_status(job_id) in TERMINAL_STATUSES:
+                return 0
+
+            return self._watch_events(
+                job_id, JOB_EVENT_TYPES, self._print_job_event,
+                print_terminal=True,
+            )
         except Exception as e:
             print(f"Error: {e}", file=sys.stderr)
             return 1
@@ -906,9 +1072,13 @@ Examples:
     # job logs
     logs_parser = job_subparsers.add_parser('logs', help='Get job logs')
     logs_parser.add_argument('job_id', help='Job ID, or latest for the most recently submitted job')
+    logs_parser.add_argument(
+        '-w', '--watch', action='store_true',
+        help='Print current logs, then stream new logs until the job stops',
+    )
     
     # job watch
-    watch_parser = job_subparsers.add_parser('watch', help='Watch job execution')
+    watch_parser = job_subparsers.add_parser('watch', help='Watch job state changes')
     watch_parser.add_argument('job_id', help='Job ID, or latest for the most recently submitted job')
     
     # job cancel
@@ -926,6 +1096,19 @@ Examples:
     run_parser.add_argument('--param', action='append', default=[], help='Parameters (KEY=VALUE)')
     run_parser.add_argument('--groups', help='Selected groups (comma-separated)')
     run_parser.add_argument('--ats-profile', help='ATS source profile (overrides ATS metadata)')
+    run_parser.add_argument(
+        '-w', '--watch', action='store_true',
+        help='Watch both job state changes and log events until the job stops',
+    )
+    watch_filter = run_parser.add_mutually_exclusive_group()
+    watch_filter.add_argument(
+        '-l', '--logs-only', action='store_true',
+        help='With -w, show only logs (can be combined as -wl)',
+    )
+    watch_filter.add_argument(
+        '-j', '--job-events-only', action='store_true',
+        help='With -w, show only job events (can be combined as -wj)',
+    )
     
     # ats info
     info_parser = ats_subparsers.add_parser('info', help='Get ATS file info (profile, metadata)')
