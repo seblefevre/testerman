@@ -24,6 +24,10 @@ import CodecManager
 import TestermanTCI
 from CodecManager import CodecNotFoundException
 
+# Importing the bundled sample codecs registers pickle, base64 and json with
+# the same manager used by external codec plugins.
+import BuiltinCodecs  # noqa: F401
+
 CodecManager.instance().setLogCallback(lambda x: TestermanTCI.logInternal("CD: %s" % x))
 
 def instance():

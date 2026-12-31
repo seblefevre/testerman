@@ -20,12 +20,14 @@ Current state:
   - -> completed (sucessful)|failed|stopped (interrupted/cancelled somehow)
 - job cancellation/list/info
 - ats info (metadata extraction, no job or TE created)
+- way to watch a job (tracking its state changes), via streaming (ws support in the "REST API")
+- logs collection (Il interface renamed into TE-LOG interface) and streaming/watching
+- bundled sample codecs (pickle, base64, json), including nested codec templates;
+  the core_features sample passes
 
 Major things to do:
 
-- a way to watch a job (tracking its state changes), via streaming (ws support in the "REST API")
-- logs collection (Il interface if I'm correct) and streaming/watching
-- codec support
+- remaining legacy protocol codecs (HTTP, RTSP, XML, SIP, MAP, etc.)
 - probe support (local and remote, so testerman agent)
 - new rich client (web based this time, implementing this "REST API" and ws exclusively)
 

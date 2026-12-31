@@ -286,6 +286,7 @@ class TEGenerator:
             'TestermanPA.py',
             'TestermanCD.py',
             'CodecManager.py',
+            'BuiltinCodecs.py',
         ]
 
     def _create_egg_package(self, te_dir: str, egg_path: str) -> None:

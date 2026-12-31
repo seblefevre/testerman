@@ -18,6 +18,7 @@ ats_profiles:
       - "TestermanPA.py"
       - "TestermanCD.py"
       - "CodecManager.py"
+      - "BuiltinCodecs.py"
     
     # Template for TE generation
     template: "template.jinja2"

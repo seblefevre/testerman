@@ -88,7 +88,7 @@ job-xxxx/
 └── test.egg               # Self-contained Python egg
 ```
 
-The Python 3 egg bundles the generated entry point and the runtime modules required by the template, including `TestermanTTCN3.py`, `TestermanTCI.py`, `TestermanSA.py`, `TestermanPA.py`, `TestermanCD.py`, and `CodecManager.py`. The same modules are copied beside `__main__.py`, so direct execution and egg execution use the same logger.
+The Python 3 egg bundles the generated entry point and the runtime modules required by the template, including `TestermanTTCN3.py`, `TestermanTCI.py`, `TestermanSA.py`, `TestermanPA.py`, `TestermanCD.py`, `CodecManager.py`, and `BuiltinCodecs.py`. The same modules are copied beside `__main__.py`, so direct execution and egg execution use the same logger. `BuiltinCodecs.py` provides the sample `pickle`, `base64`, and `json` codecs; external codec plugins remain available through `--codec-paths`.
 
 ## TCI JSON log format
 

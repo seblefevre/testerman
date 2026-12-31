@@ -96,7 +96,9 @@ job-xxxx/
 └── test.egg               # Executable TE returned as te_file
 ```
 
-The Python 3 egg bundles the generated entry point and the runtime modules required by the template, including `TestermanTTCN3.py`, `TestermanTCI.py`, `TestermanSA.py`, `TestermanPA.py`, `TestermanCD.py`, and `CodecManager.py`. The generator returns this egg as `te_file`; the generated `te/__main__.py` is a source artifact, not the executable TE returned in job metadata.
+The Python 3 egg bundles the generated entry point and the runtime modules required by the template, including `TestermanTTCN3.py`, `TestermanTCI.py`, `TestermanSA.py`, `TestermanPA.py`, `TestermanCD.py`, `CodecManager.py`, and `BuiltinCodecs.py`. The generator returns this egg as `te_file`; the generated `te/__main__.py` is a source artifact, not the executable TE returned in job metadata.
+
+`BuiltinCodecs.py` registers the sample `pickle`, `base64`, and `json` codecs used by `core_features.ats`. Text base64 values round-trip as text, while binary values remain `bytes`. Additional codec plugins can still be loaded with the TE's `--codec-paths` option; the bundled module uses a distinct name to avoid collisions with an external `Samples.py` plugin.
 
 ## Server and CLI Integration
 
