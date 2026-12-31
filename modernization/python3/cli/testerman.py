@@ -675,10 +675,10 @@ class Commands:
         return resolved
 
     def _job_status(self, job_id: str) -> Optional[str]:
-        """Return the current job status, if available."""
+        """Return the current job state, if available."""
         result = self.client.get_job_status(job_id)
         data = result.get('data', result)
-        return data.get('status')
+        return data.get('state') or data.get('status')
 
     @staticmethod
     def _print_log_event(event: Dict[str, Any]) -> None:

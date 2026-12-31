@@ -64,7 +64,7 @@ def test_job_api_returns_created_at_as_iso_datetime(tmp_path):
     manager.jobs = {
         "job-1": {
             "name": "job",
-            "status": "queued",
+            "state": "queued",
             "created_timestamp": 0.0,
         }
     }
@@ -125,7 +125,7 @@ def test_job_api_includes_set_timing_fields_and_omits_unset_fields(tmp_path):
     manager.jobs = {
         "job-1": {
             "name": "job",
-            "status": "completed",
+            "state": "completed",
             "created_timestamp": 0.0,
             "started_at": 0.0,
             "stopped_at": 123.45,
@@ -226,9 +226,11 @@ def test_queue_uses_numeric_created_and_updated_timestamp_columns(tmp_path):
     database_path = tmp_path / "queue.sqlite"
     store = JobQueueStore(str(database_path))
 
-    store.save("job-1", {"status": "queued"}, now=123.45)
+    store.save("job-1", {"state": "queued"}, now=123.45)
     record = store.get("job-1")
 
+    assert record["state"] == "queued"
+    assert "status" not in record
     assert record["created_timestamp"] == 123.45
     assert record["updated_timestamp"] == 123.45
     assert "created_at" not in record

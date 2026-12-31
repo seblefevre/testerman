@@ -35,6 +35,7 @@ from services.testerman_events import (
     publish_job_event,
 )
 from services.job_logs import execution_log_path
+from core.JobMetadata import normalize_job_record
 
 
 logger = logging.getLogger(__name__)
@@ -65,12 +66,12 @@ class JobInfo:
     job_id: str
     source: str  # ATS source code or campaign name
     username: str
-    status: JobStatus = JobStatus.QUEUED
+    state: JobStatus = JobStatus.QUEUED
     created_timestamp: float = field(default_factory=lambda: datetime.now().timestamp())
     started_at: Optional[float] = None
     stopped_at: Optional[float] = None
     run_duration: Optional[float] = None
-    te_egg: Optional[str] = None
+    te_file: Optional[str] = None
     te_command_line: Optional[str] = None
     te_log_url: Optional[str] = None
     log_filename: Optional[str] = None
@@ -80,6 +81,15 @@ class JobInfo:
     retcode: Optional[int] = None
     error_message: Optional[str] = None
     scheduled_timestamp: Optional[float] = None
+    te_profile: Optional[str] = None
+    ats_profile: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        """Keep the TE and ATS profile names aligned for the 1:1 mapping."""
+        if self.te_profile is None:
+            self.te_profile = self.ats_profile
+        if self.ats_profile is None:
+            self.ats_profile = self.te_profile
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert to a dictionary with numeric persistence timestamps."""
@@ -87,13 +97,15 @@ class JobInfo:
             "job_id": self.job_id,
             "source": self.source,
             "username": self.username,
-            "status": self.status.value,
+            "state": getattr(self.state, "value", self.state),
             "created_timestamp": self.created_timestamp,
             "started_at": self.started_at,
             "stopped_at": self.stopped_at,
             "run_duration": self.run_duration,
-            "te_egg": self.te_egg,
-            "te-command-line": self.te_command_line,
+            "te_file": self.te_file,
+            "te_command_line": self.te_command_line,
+            "te_profile": self.te_profile,
+            "ats_profile": self.ats_profile,
             "te_log_url": self.te_log_url,
             "log_filename": self.log_filename,
             "directory": self.job_directory,
@@ -108,7 +120,10 @@ class JobInfo:
         record = self.to_dict()
         # Optional metadata must not erase values already stored by the job
         # manager when a scheduler-only job does not know them yet.
-        for name in ("te-command-line", "te_log_url", "log_filename", "directory"):
+        for name in (
+            "te_file", "te_command_line", "te_profile", "ats_profile",
+            "te_log_url", "log_filename", "directory",
+        ):
             if record.get(name) is None:
                 record.pop(name, None)
         record["scheduled_timestamp"] = self.scheduled_timestamp
@@ -117,9 +132,10 @@ class JobInfo:
     @classmethod
     def from_record(cls, record: Dict[str, Any]) -> 'JobInfo':
         """Restore a job from its persisted dictionary representation."""
-        status = record.get("status", JobStatus.QUEUED.value)
-        if not isinstance(status, JobStatus):
-            status = JobStatus(status)
+        record = normalize_job_record(record)
+        state = record.get("state") or JobStatus.QUEUED.value
+        if not isinstance(state, JobStatus):
+            state = JobStatus(state)
         started_at = record.get("started_at", record.get("started_timestamp"))
         stopped_at = record.get("stopped_at", record.get("completed_timestamp"))
         run_duration = record.get("run_duration")
@@ -131,19 +147,17 @@ class JobInfo:
             job_id=record["job_id"],
             source=record.get("source", record.get("ats_source", "")),
             username=record.get("username", "api"),
-            status=status,
+            state=state,
             created_timestamp=record.get(
                 "created_timestamp", datetime.now().timestamp()
             ),
             started_at=started_at,
             stopped_at=stopped_at,
             run_duration=run_duration,
-            te_egg=record.get("te_egg"),
-            te_command_line=(
-                record.get("te-command-line")
-                if record.get("te-command-line") is not None
-                else record.get("te_command_line")
-            ),
+            te_file=record.get("te_file"),
+            te_command_line=record.get("te_command_line"),
+            te_profile=record.get("te_profile"),
+            ats_profile=record.get("ats_profile"),
             te_log_url=record.get("te_log_url"),
             log_filename=record.get("log_filename"),
             job_directory=record.get("directory") or record.get("job_directory"),
@@ -229,7 +243,7 @@ class JobScheduler:
             return
         for job_id, record in self.queue_store.load_all().items():
             self.jobs[job_id] = JobInfo.from_record(record)
-            if self.jobs[job_id].status == JobStatus.QUEUED:
+            if self.jobs[job_id].state == JobStatus.QUEUED:
                 self.job_queue.put_nowait(job_id)
 
     def _get_job(self, job_id: str) -> Optional[JobInfo]:
@@ -275,38 +289,44 @@ class JobScheduler:
         username: str = "api",
         start_at: Optional[float] = None,
         enqueue: bool = True,
-        te_egg: Optional[str] = None,
+        te_file: Optional[str] = None,
         parameters: Optional[Dict[str, Any]] = None,
         groups: Optional[List[str]] = None,
         te_log_url: Optional[str] = None,
         log_filename: Optional[str] = None,
         job_directory: Optional[str] = None,
+        te_profile: Optional[str] = None,
+        ats_profile: Optional[str] = None,
     ) -> JobInfo:
         """Register a job and optionally add it to the execution queue."""
-        existing = self.queue_store.get(job_id) if self.queue_store else None
+        existing = normalize_job_record(
+            self.queue_store.get(job_id) if self.queue_store else None
+        )
+        profile = (
+            te_profile or ats_profile
+            or existing.get("te_profile") or existing.get("ats_profile")
+        )
         job = JobInfo(
             job_id=job_id,
             source=source,
             username=username,
             created_timestamp=(
-                (existing or {}).get("created_timestamp", datetime.now().timestamp())
+                existing.get("created_timestamp", datetime.now().timestamp())
             ),
             scheduled_timestamp=(
                 start_at
                 if start_at is not None
                 else datetime.now().timestamp()
             ),
-            te_egg=te_egg or (existing or {}).get("te_egg"),
-            te_command_line=(
-                (existing or {}).get("te-command-line")
-                if (existing or {}).get("te-command-line") is not None
-                else (existing or {}).get("te_command_line")
-            ),
-            te_log_url=te_log_url or (existing or {}).get("te_log_url"),
-            log_filename=log_filename or (existing or {}).get("log_filename"),
-            job_directory=job_directory or (existing or {}).get("directory"),
-            parameters=parameters if parameters is not None else (existing or {}).get("parameters", {}),
-            groups=groups if groups is not None else (existing or {}).get("groups", []),
+            te_file=te_file or existing.get("te_file"),
+            te_profile=profile,
+            ats_profile=profile,
+            te_command_line=existing.get("te_command_line"),
+            te_log_url=te_log_url or existing.get("te_log_url"),
+            log_filename=log_filename or existing.get("log_filename"),
+            job_directory=job_directory or existing.get("directory"),
+            parameters=parameters if parameters is not None else existing.get("parameters", {}),
+            groups=groups if groups is not None else existing.get("groups", []),
         )
         self.jobs[job_id] = job
         self._persist_job(job)
@@ -316,9 +336,7 @@ class JobScheduler:
 
     def sync_job(self, job_id: str, record: Dict[str, Any]) -> None:
         """Mirror and persist a manager-side state change."""
-        record = dict(record)
-        if "te-command-line" not in record and "te_command_line" in record:
-            record["te-command-line"] = record["te_command_line"]
+        record = normalize_job_record(record)
         job = self.jobs.get(job_id)
         scheduler_record = job.to_record() if job is not None else {}
         current = {}
@@ -326,8 +344,11 @@ class JobScheduler:
             current.update(self.queue_store.get(job_id) or {})
         current.update(scheduler_record)
         optional_metadata = {
-            "te-command-line", "te_log_url", "log_filename", "directory",
+            "te_file", "te_command_line", "te_profile", "ats_profile",
+            "te_log_url", "log_filename", "directory",
         }
+        # Manager-owned metadata is merged after the scheduler record so a
+        # scheduler-only job cannot erase values it does not know about.
         for name, value in record.items():
             if name in optional_metadata and value is None and current.get(name) is not None:
                 continue
@@ -341,15 +362,15 @@ class JobScheduler:
             self.jobs[job_id] = job
         else:
             for name in (
-                "source", "username", "status", "created_timestamp",
-                "started_at", "stopped_at", "run_duration", "te_egg",
-                "te_command_line", "te_log_url", "log_filename", "job_directory",
-                "parameters", "groups", "retcode", "error_message",
-                "scheduled_timestamp",
+                "source", "username", "state", "created_timestamp",
+                "started_at", "stopped_at", "run_duration", "te_file",
+                "te_command_line", "te_profile", "ats_profile", "te_log_url",
+                "log_filename", "job_directory", "parameters", "groups",
+                "retcode", "error_message", "scheduled_timestamp",
             ):
                 setattr(job, name, getattr(updated, name))
         self._persist_job(job)
-        if job.status in (
+        if job.state in (
             JobStatus.STOPPED, JobStatus.COMPLETED, JobStatus.FAILED,
         ):
             self._remove_from_queue(job_id)
@@ -357,7 +378,7 @@ class JobScheduler:
     def enqueue_job(self, job_id: str) -> None:
         """Add a queued job to the in-memory execution queue."""
         job = self._get_job(job_id)
-        if job is not None and job.status == JobStatus.QUEUED:
+        if job is not None and job.state == JobStatus.QUEUED:
             self.job_queue.put_nowait(job_id)
 
     def delete_job(self, job_id: str, persist: bool = True) -> bool:
@@ -432,12 +453,12 @@ class JobScheduler:
         """Pause a running TE process, if the platform supports it."""
         job = self._get_job(job_id)
         process = self._processes.get(job_id)
-        if not job or job.status != JobStatus.RUNNING or process is None:
+        if not job or job.state != JobStatus.RUNNING or process is None:
             return False
         if process.returncode is not None:
             return False
         process.send_signal(signal.SIGSTOP)
-        job.status = JobStatus.PAUSED
+        job.state = JobStatus.PAUSED
         self._persist_job(job)
         await publish_job_event(
             EventType.JOB_PAUSED, job_id=job_id, data={"job_id": job_id}
@@ -449,12 +470,12 @@ class JobScheduler:
         """Resume a paused TE process."""
         job = self._get_job(job_id)
         process = self._processes.get(job_id)
-        if not job or job.status != JobStatus.PAUSED or process is None:
+        if not job or job.state != JobStatus.PAUSED or process is None:
             return False
         if process.returncode is not None:
             return False
         process.send_signal(signal.SIGCONT)
-        job.status = JobStatus.RUNNING
+        job.state = JobStatus.RUNNING
         self._persist_job(job)
         await publish_job_event(
             EventType.JOB_RESUMED, job_id=job_id, data={"job_id": job_id}
@@ -465,14 +486,14 @@ class JobScheduler:
     async def stop_job(self, job_id: str) -> bool:
         """Stop a queued job or terminate its running TE process."""
         job = self._get_job(job_id)
-        if not job or job.status not in (
+        if not job or job.state not in (
             JobStatus.QUEUED, JobStatus.RUNNING, JobStatus.PAUSED
         ):
             return False
         self._remove_from_queue(job_id)
         process = self._processes.get(job_id)
         if process is not None and process.returncode is None:
-            if job.status == JobStatus.PAUSED:
+            if job.state == JobStatus.PAUSED:
                 process.send_signal(signal.SIGCONT)
             process.terminate()
             try:
@@ -480,7 +501,7 @@ class JobScheduler:
             except asyncio.TimeoutError:
                 process.kill()
                 await process.wait()
-        job.status = JobStatus.STOPPED
+        job.state = JobStatus.STOPPED
         job.retcode = process.returncode if process is not None else job.retcode
         self._finish_te(job)
         self._persist_job(job)
@@ -495,17 +516,17 @@ class JobScheduler:
     async def cancel_job(self, job_id: str) -> bool:
         """Cancel a queued job or request cancellation of its TE process."""
         job = self._get_job(job_id)
-        if not job or job.status not in (
+        if not job or job.state not in (
             JobStatus.QUEUED, JobStatus.RUNNING, JobStatus.PAUSED
         ):
             return False
         self._remove_from_queue(job_id)
         process = self._processes.get(job_id)
         if process is not None and process.returncode is None:
-            if job.status == JobStatus.PAUSED:
+            if job.state == JobStatus.PAUSED:
                 process.send_signal(signal.SIGCONT)
             process.send_signal(signal.SIGINT)
-        job.status = JobStatus.STOPPED
+        job.state = JobStatus.STOPPED
         self._persist_job(job)
         await publish_job_event(
             EventType.JOB_STOPPED,
@@ -520,12 +541,14 @@ class JobScheduler:
         username: Optional[str] = None,
         limit: int = 100,
         offset: int = 0,
+        state: Optional[JobStatus] = None,
     ) -> tuple[List[JobInfo], int]:
         """
         List jobs with optional filtering.
         
         Args:
-            status: Filter by status
+            state: Filter by state
+            status: Deprecated alias for state
             username: Filter by username
             limit: Maximum number of jobs to return
             offset: Pagination offset
@@ -536,8 +559,9 @@ class JobScheduler:
         jobs = list(self.jobs.values())
         
         # Apply filters
-        if status:
-            jobs = [j for j in jobs if j.status == status]
+        requested_state = state or status
+        if requested_state:
+            jobs = [j for j in jobs if j.state == requested_state]
         if username:
             jobs = [j for j in jobs if j.username == username]
         
@@ -600,21 +624,21 @@ class JobScheduler:
         job.run_duration = job.stopped_at - job.started_at
 
     def _te_command(self, job: JobInfo) -> List[str]:
-        """Build the command used to execute a generated TE egg."""
-        if not job.te_egg:
-            raise ValueError(f"Job '{job.job_id}' has no TE egg")
-        command = [sys.executable, job.te_egg]
+        """Build the command used to execute the generated TE artifact."""
+        if not job.te_file:
+            raise ValueError(f"Job '{job.job_id}' has no TE file")
+        command = [sys.executable, job.te_file]
         input_file = os.path.join(
-            os.path.dirname(os.path.abspath(job.te_egg)), 'input.session'
+            os.path.dirname(os.path.abspath(job.te_file)), 'input.session'
         )
         output_file = os.path.join(
-            os.path.dirname(os.path.abspath(job.te_egg)), 'output.session'
+            os.path.dirname(os.path.abspath(job.te_file)), 'output.session'
         )
         with open(input_file, 'wb') as stream:
             pickle.dump(job.parameters, stream)
         if not job.log_filename:
             job.log_filename = execution_log_path(
-                job.job_directory or os.path.dirname(os.path.abspath(job.te_egg))
+                job.job_directory or os.path.dirname(os.path.abspath(job.te_file))
             )
         if job.te_log_url:
             command.extend([
@@ -642,10 +666,10 @@ class JobScheduler:
                 delay = job.scheduled_timestamp - datetime.now().timestamp()
                 if delay > 0:
                     await asyncio.sleep(delay)
-            if not self.running or job.status == JobStatus.STOPPED:
+            if not self.running or job.state == JobStatus.STOPPED:
                 return
 
-            job.status = JobStatus.RUNNING
+            job.state = JobStatus.RUNNING
             job.started_at = None
             job.stopped_at = None
             job.run_duration = None
@@ -674,18 +698,18 @@ class JobScheduler:
             if stderr:
                 logger.error("Job '%s' TE errors:\n%s", job_id, stderr.decode(errors='replace'))
 
-            if job.status == JobStatus.STOPPED:
+            if job.state == JobStatus.STOPPED:
                 self._finish_te(job)
                 self._persist_job(job)
                 return
             if job.retcode in (TE_RETURN_CODE_OK, TE_RETURN_CODE_OK_WITH_FAILED_TC):
-                job.status = JobStatus.COMPLETED
+                job.state = JobStatus.COMPLETED
                 event_type = EventType.JOB_COMPLETED
             elif job.retcode == TE_RETURN_CODE_CANCELLED:
-                job.status = JobStatus.STOPPED
+                job.state = JobStatus.STOPPED
                 event_type = EventType.JOB_STOPPED
             else:
-                job.status = JobStatus.FAILED
+                job.state = JobStatus.FAILED
                 job.error_message = f"TE exited with retcode {job.retcode}"
                 event_type = EventType.JOB_FAILED
             self._finish_te(job)
@@ -710,13 +734,13 @@ class JobScheduler:
                 process.terminate()
                 await process.wait()
             job.retcode = process.returncode if process is not None else job.retcode
-            job.status = JobStatus.STOPPED
+            job.state = JobStatus.STOPPED
             self._finish_te(job)
             self._persist_job(job)
             raise
         except Exception as e:
             logger.exception(f"Error executing job '{job_id}': {e}")
-            job.status = JobStatus.FAILED
+            job.state = JobStatus.FAILED
             job.error_message = str(e)
             self._finish_te(job)
             self._persist_job(job)

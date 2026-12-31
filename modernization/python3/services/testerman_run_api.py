@@ -31,6 +31,7 @@ from services.testerman_events import (
 from services.te_log_api import router as te_log_router
 from services.job_logs import execution_log_path
 from services.middleware import RateLimitMiddleware
+from core.JobMetadata import normalize_job_record
 
 
 # ============================================================================
@@ -186,7 +187,7 @@ class AtsInfoRequest(BaseModel):
 class JobInfo(BaseModel):
     """Information about a scheduled/running job"""
     job_id: str
-    status: str  # "queued", "running", "completed", "failed"
+    state: str  # "queued", "running", "completed", "failed"
     start_at: Optional[str] = None
     end_at: Optional[str] = None
     started_at: Optional[str] = None
@@ -563,7 +564,7 @@ async def schedule_ats(request: JobRequest) -> ApiResponse:
             data={
                 "job_uri": job_uri,
                 "job_id": job_id,
-                "status": "queued",
+                "state": "queued",
                 "message": "ATS scheduled for execution"
             },
             message="Job scheduled successfully"
@@ -598,7 +599,7 @@ async def schedule_campaign(request: JobRequest) -> ApiResponse:
             data={
                 "job_uri": job_uri,
                 "job_id": mock_job_id,
-                "status": "queued",
+                "state": "queued",
                 "message": "Campaign scheduled for execution"
             },
             message="Campaign scheduled successfully"
@@ -749,14 +750,18 @@ async def build_te(request: JobRequest) -> ApiResponse:
 
 @app.get("/testerman/run/v1/jobs", tags=["Jobs"], response_model=ApiResponse)
 async def list_jobs(
-    status: Optional[str] = Query(None, description="Filter by status"),
-    limit: int = Query(20, description="Maximum number of jobs")
+    status: Optional[str] = Query(
+        None, description="Deprecated alias for state", include_in_schema=False
+    ),
+    limit: int = Query(20, description="Maximum number of jobs"),
+    state: Optional[str] = Query(None, description="Filter by job state")
 ) -> ApiResponse:
     """
     List all jobs with optional filtering.
     
     Args:
-        status: Filter by status (queued, running, completed, failed)
+        state: Filter by state (queued, running, completed, failed)
+        status: Deprecated alias for state
         limit: Maximum number of jobs to return
     
     Returns:
@@ -772,25 +777,30 @@ async def list_jobs(
         
         job_manager = app.state.job_manager
         jobs = []
+        requested_state = state or status
         
         # Get all jobs from job_manager.jobs
         for job_id, job_info in list(job_manager.jobs.items())[:limit]:
-            job_status = job_info.get('status', 'unknown')
+            job_info = normalize_job_record(job_info)
+            job_state = job_info.get('state', 'unknown')
             
-            # Filter by status if requested
-            if status and job_status != status:
+            # Filter by state if requested
+            if requested_state and job_state != requested_state:
                 continue
             
             jobs.append({
                 'job_id': job_id,
                 'name': job_info.get('name', job_id),
-                'status': job_status,
+                'state': job_state,
                 'created_at': job_info.get('created_timestamp'),
                 'started_at': job_info.get('started_at'),
                 'stopped_at': job_info.get('stopped_at'),
                 'run_duration': job_info.get('run_duration'),
                 'username': job_info.get('username', 'unknown'),
+                'te_file': job_info.get('te_file'),
+                'te_profile': job_info.get('te_profile'),
                 'ats_profile': job_info.get('ats_profile'),
+                'te_command_line': job_info.get('te_command_line'),
             })
         
         return create_response(
@@ -823,30 +833,26 @@ async def get_job_info(job_id: str) -> ApiResponse:
         if job_id is None or job_id not in job_manager.jobs:
             raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
         
-        job_info = job_manager.jobs[job_id]
+        job_info = normalize_job_record(job_manager.jobs[job_id])
         
         return create_response(
             status=200,
             data={
                 "job_id": job_id,
                 "name": job_info.get('name', job_id),
-                "status": job_info.get('status', 'unknown'),
+                "state": job_info.get('state', 'unknown'),
                 "created_at": job_info.get('created_timestamp'),
                 "started_at": job_info.get('started_at'),
                 "stopped_at": job_info.get('stopped_at'),
                 "run_duration": job_info.get('run_duration'),
                 "directory": job_info.get('directory'),
                 "te_file": job_info.get('te_file'),
-                "te_egg": job_info.get('te_egg'),
+                "te_profile": job_info.get('te_profile'),
                 "username": job_info.get('username'),
                 "ats_profile": job_info.get('ats_profile'),
                 "retcode": job_info.get('retcode'),
                 "error_message": job_info.get('error_message'),
-                "te-command-line": (
-                    job_info.get('te-command-line')
-                    if job_info.get('te-command-line') is not None
-                    else job_info.get('te_command_line')
-                ),
+                "te_command_line": job_info.get('te_command_line'),
             },
             message="Job information retrieved"
         )
@@ -879,7 +885,9 @@ async def cancel_job(job_id: str) -> ApiResponse:
             status=200,
             data={
                 "job_id": job_id,
-                "status": job_manager.jobs[job_id].get('status'),
+                "state": normalize_job_record(
+                    job_manager.jobs[job_id]
+                ).get('state'),
             },
             message="Job cancelled"
         )
@@ -952,7 +960,7 @@ async def get_job_log(
                 log_content = f.read()
         else:
             # Return ATS source as placeholder log
-            log_content = f"Job {job_id} ({job_info.get('name')})\nStatus: {job_info.get('status')}\nNo logs yet.\n"
+            log_content = f"Job {job_id} ({job_info.get('name')})\nStatus: {normalize_job_record(job_info).get('state')}\nNo logs yet.\n"
         
         if compress:
             log_data = log_content.encode('utf-8')

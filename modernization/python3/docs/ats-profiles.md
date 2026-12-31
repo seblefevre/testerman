@@ -2,7 +2,7 @@
 
 This directory contains the ATS source profiles and the profile-specific generators used to build Testerman Test Executables (TEs).
 
-An **ATS profile** describes how an ATS source is written and which runtime it uses. It is not a profile of the generated TE: the generated TE is an opaque executable artifact.
+An **ATS profile** describes how an ATS source is written and which runtime it uses. It is not a profile of the generated TE: the generated TE is an opaque executable artifact. Job metadata exposes that artifact as `te_file` and its build profile as `te_profile`; `ats_profile` remains the source-profile name.
 
 ## Directory Structure
 
@@ -92,11 +92,11 @@ The server uses `te_profiles/python3/generator.py` directly; it does not use the
 job-xxxx/
 ├── source.ats              # Original ATS source
 ├── te/
-│   └── __main__.py        # Generated Test Executable
-└── test.egg               # Self-contained Python egg
+│   └── __main__.py        # Generated entry point (source artifact)
+└── test.egg               # Executable TE returned as te_file
 ```
 
-The Python 3 egg bundles the generated entry point and the runtime modules required by the template, including `TestermanTTCN3.py`, `TestermanTCI.py`, `TestermanSA.py`, `TestermanPA.py`, `TestermanCD.py`, and `CodecManager.py`.
+The Python 3 egg bundles the generated entry point and the runtime modules required by the template, including `TestermanTTCN3.py`, `TestermanTCI.py`, `TestermanSA.py`, `TestermanPA.py`, `TestermanCD.py`, and `CodecManager.py`. The generator returns this egg as `te_file`; the generated `te/__main__.py` is a source artifact, not the executable TE returned in job metadata.
 
 ## Server and CLI Integration
 

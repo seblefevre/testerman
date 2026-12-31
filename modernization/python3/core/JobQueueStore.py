@@ -9,6 +9,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from core.JobMetadata import normalize_job_record
+
 
 class JobQueueStore:
     """Persist job records in a SQLite database.
@@ -63,10 +65,10 @@ class JobQueueStore:
     def _decode(row: sqlite3.Row) -> Dict[str, Any]:
         metadata = json.loads(row["metadata"])
         metadata["job_id"] = row["job_id"]
-        metadata["status"] = row["status"]
+        metadata["state"] = row["status"]
         metadata["created_timestamp"] = row["created_timestamp"]
         metadata["updated_timestamp"] = row["updated_timestamp"]
-        return metadata
+        return normalize_job_record(metadata)
 
     def load_all(self) -> Dict[str, Dict[str, Any]]:
         """Return all persisted jobs keyed by job ID."""
@@ -79,10 +81,10 @@ class JobQueueStore:
     def save(self, job_id: str, metadata: Dict[str, Any], now: Optional[float] = None) -> None:
         """Insert or replace a job record."""
         now = time.time() if now is None else now
-        record = dict(metadata)
+        record = normalize_job_record(metadata)
         record.pop("job_id", None)
-        status = record.get("status", "queued")
-        record["status"] = str(getattr(status, "value", status))
+        state = record.get("state") or "queued"
+        record["state"] = str(getattr(state, "value", state))
         record["created_timestamp"] = float(record.get("created_timestamp", now))
         record["updated_timestamp"] = float(now)
         encoded = json.dumps(record, ensure_ascii=False, sort_keys=True)
@@ -100,7 +102,7 @@ class JobQueueStore:
                     metadata = excluded.metadata
                 """,
                 (
-                    job_id, record["status"], record["created_timestamp"],
+                    job_id, record["state"], record["created_timestamp"],
                     now, encoded,
                 ),
             )
@@ -119,13 +121,22 @@ class JobQueueStore:
             ).fetchone()
         return self._decode(row) if row is not None else None
 
-    def list(self, status: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
-        """List persisted jobs, optionally filtered by status."""
+    def list(
+        self,
+        status: Optional[str] = None,
+        limit: int = 100,
+        state: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """List persisted jobs, optionally filtered by state.
+
+        ``status`` remains accepted as a compatibility alias for older callers.
+        """
         query = "SELECT * FROM jobs"
         parameters: List[Any] = []
-        if status is not None:
+        requested_state = state or status
+        if requested_state is not None:
             query += " WHERE status = ?"
-            parameters.append(status)
+            parameters.append(requested_state)
         query += " ORDER BY created_timestamp DESC, job_id DESC LIMIT ?"
         parameters.append(limit)
         with self._lock, self._connection() as connection:

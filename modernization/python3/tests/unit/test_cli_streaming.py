@@ -143,7 +143,7 @@ def test_job_watch_prints_only_job_states_and_stops_on_completion(capsys):
 
 def test_watch_does_not_wait_for_an_already_finished_job(capsys):
     commands, client = make_commands()
-    client.get_job_status.return_value = {"data": {"status": "completed"}}
+    client.get_job_status.return_value = {"data": {"state": "completed"}}
     client.get_job_logs.return_value = ""
 
     with patch("websockets.sync.client.connect") as connect:

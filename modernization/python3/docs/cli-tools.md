@@ -150,7 +150,7 @@ testerman job list --json
     {
       "id": "job1",
       "name": "Smoke Tests",
-      "status": "completed",
+      "state": "completed",
       "verdict": "pass",
       "duration": 45.3
     }

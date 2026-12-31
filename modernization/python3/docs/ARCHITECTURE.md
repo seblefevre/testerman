@@ -39,8 +39,12 @@ ID. The server assigns `execution.jsonl` in the job data directory when the TE
 starts. The TE does not receive a remote log filename. Standalone TE execution
 continues to use `--log-filename` for local JSONL output.
 
-Scheduled-job details expose the actual TE launch command as the string field
-`te-command-line`. The field is omitted when no command has been defined.
+Scheduled-job details use `state` for the job lifecycle state and
+`te_command_line` for the actual TE launch command. The command field is
+omitted when no command has been defined. `te_file` identifies the executable
+TE artifact (the Python 3 egg), and `te_profile` identifies the profile used to
+build it; `ats_profile` remains available as the source-profile name. The HTTP
+response envelope continues to use `status` for the HTTP status code.
 
 ## Event and log flows
 

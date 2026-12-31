@@ -251,7 +251,7 @@ class TestJobSchedulerEvents:
         
         job = await scheduler.get_job_status(job_id)
         assert job is not None
-        assert job.status == JobStatus.QUEUED
+        assert job.state == JobStatus.QUEUED
         assert job.username == "testuser"
     
     @pytest.mark.asyncio
@@ -260,10 +260,10 @@ class TestJobSchedulerEvents:
         scheduler = JobScheduler()
         job_id = await scheduler.schedule_job(source="test { test := 1; }")
         job = await scheduler.get_job_status(job_id)
-        job.status = JobStatus.RUNNING
+        job.state = JobStatus.RUNNING
 
         assert not await scheduler.pause_job(job_id)
-        assert job.status == JobStatus.RUNNING
+        assert job.state == JobStatus.RUNNING
     
     @pytest.mark.asyncio
     async def test_stop_job(self):
@@ -278,7 +278,7 @@ class TestJobSchedulerEvents:
         assert result
         
         job = await scheduler.get_job_status(job_id)
-        assert job.status == JobStatus.STOPPED
+        assert job.state == JobStatus.STOPPED
 
 
 # ============================================================================

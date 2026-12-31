@@ -66,6 +66,7 @@ from services.log_streamer import LogStreamer, LogLevel
 from services.testerman_events import EventManager, EventType
 from core.Versions import getServerVersion
 from core.JobQueueStore import JobQueueStore
+from core.JobMetadata import normalize_job_record
 from te_profiles.errors import ProfileNotImplementedError
 
 
@@ -288,23 +289,23 @@ class TestermanJobManager:
                         'ats_source': ats_source,
                         'ats_file': ats_file,
                         'te_file': te_result['te_file'],
-                        'te_egg': te_result['te_egg'],
+                        'te_profile': ats_profile,
                         'ats_profile': ats_profile,
                         'ats_metadata': detected_metadata,
                         'parameters': parameters or {},
                         'groups': groups or [],
                         'directory': job_dir,
                         'te_log_url': te_log_url,
-                        'te-command-line': None,
+                        'te_command_line': None,
                         'created_timestamp': time.time(),
                         'started_at': None,
                         'stopped_at': None,
                         'run_duration': None,
-                        'status': 'queued',
+                        'state': 'queued',
                         'username': username,
                     }
                     self.queue_store.save(job_id, job_info, time.time())
-                    self.jobs[job_id] = job_info
+                    self.jobs[job_id] = self.queue_store.get(job_id)
                     try:
                         self.scheduler.register_job(
                             job_id,
@@ -312,7 +313,9 @@ class TestermanJobManager:
                             username=username,
                             start_at=start_at,
                             enqueue=False,
-                            te_egg=te_result['te_egg'],
+                            te_file=te_result['te_file'],
+                            te_profile=ats_profile,
+                            ats_profile=ats_profile,
                             parameters=parameters or {},
                             groups=groups or [],
                             te_log_url=te_log_url,
@@ -325,7 +328,7 @@ class TestermanJobManager:
                         self.jobs.pop(job_id, None)
                         raise
                 
-                logger.info(f"Job {job_id}: TE created at {te_result['te_egg']}")
+                logger.info(f"Job {job_id}: TE created at {te_result['te_file']}")
                 
                 return job_id
             
@@ -507,10 +510,9 @@ class TestermanJobManager:
                 logger.info(f"TE {job_id}: Starting TE creation for ATS profile {ats_profile}")
                 te_result = self._create_te(job_id, ats_source, ats_file, ats_profile)
                 
-                logger.info(f"TE {job_id}: Built successfully at {te_result['te_egg']}")
-                logger.debug(f"TE {job_id}: TE file: {te_result['te_file']}")
+                logger.info(f"TE {job_id}: Built successfully at {te_result['te_file']}")
                 
-                return te_result['te_egg']
+                return te_result['te_file']
             
             except Exception as e:
                 logger.error(f"Failed to build TE {job_id}: {e}")
@@ -541,7 +543,7 @@ class TestermanJobManager:
         @param ats_profile: ATS source profile (e.g., 'python3')
         
         @rtype: dict
-        @returns: dict with 'te_file' and 'te_egg' paths
+        @returns: dict with the executable TE path in 'te_file'
         """
         try:
             generator_module = self._get_profile_generator(ats_profile)
@@ -595,10 +597,15 @@ class TestermanJobManager:
             if record is None:
                 self.jobs.pop(job_id, None)
                 return
-            current = self.jobs.get(job_id, {})
-            if "directory" in record and record["directory"] is None:
-                record = dict(record)
-                record.pop("directory", None)
+            current = normalize_job_record(self.jobs.get(job_id, {}))
+            record = normalize_job_record(record)
+            for name in (
+                "te_file", "te_command_line", "te_profile", "ats_profile",
+                "te_log_url", "log_filename", "directory",
+            ):
+                if record.get(name) is None and current.get(name) is not None:
+                    record = dict(record)
+                    record.pop(name, None)
             current.update(record)
             self.jobs[job_id] = current
 
@@ -627,22 +634,19 @@ class TestermanJobManager:
             job_info = self.jobs.get(job_id)
             if job_info is None:
                 return None
+            job_info = normalize_job_record(job_info)
             result = {
                 'job_id': job_id,
-                'status': job_info.get('status', 'unknown'),
+                'state': job_info.get('state', 'unknown'),
                 'retcode': job_info.get('retcode'),
                 'error_message': job_info.get('error_message'),
             }
-            for field in ('started_at', 'stopped_at', 'run_duration'):
+            for field in (
+                'started_at', 'stopped_at', 'run_duration', 'te_file',
+                'te_profile', 'ats_profile', 'te_command_line',
+            ):
                 if job_info.get(field) is not None:
                     result[field] = job_info[field]
-            command = (
-                job_info.get('te-command-line')
-                if job_info.get('te-command-line') is not None
-                else job_info.get('te_command_line')
-            )
-            if command is not None:
-                result['te-command-line'] = command
             return result
     
     def get_job_logs(self, job_id: str) -> list:
@@ -661,7 +665,7 @@ class TestermanJobManager:
             job_info = self.jobs.get(job_id)
             if job_info is None:
                 return False
-            if job_info.get('status') in (
+            if normalize_job_record(job_info).get('state') in (
                 JobStatus.COMPLETED.value,
                 JobStatus.FAILED.value,
                 JobStatus.STOPPED.value,
@@ -669,11 +673,11 @@ class TestermanJobManager:
             ):
                 return False
 
-            updated = dict(job_info)
-            updated['status'] = JobStatus.STOPPED.value
+            updated = normalize_job_record(job_info)
+            updated['state'] = JobStatus.STOPPED.value
             updated['cancelled_timestamp'] = time.time()
             self.queue_store.save(job_id, updated, time.time())
-            self.jobs[job_id] = updated
+            self.jobs[job_id] = self.queue_store.get(job_id)
             scheduler = getattr(self, 'scheduler', None)
             if scheduler is not None:
                 import asyncio
@@ -697,11 +701,11 @@ class TestermanJobManager:
             job_info = self.jobs.get(job_id)
             if job_info is None:
                 return False
-            updated = dict(job_info)
-            updated['status'] = status
-            updated.update(changes)
+            updated = normalize_job_record(job_info)
+            updated.update(normalize_job_record(changes))
+            updated['state'] = status
             self.queue_store.save(job_id, updated, time.time())
-            self.jobs[job_id] = updated
+            self.jobs[job_id] = self.queue_store.get(job_id)
             if getattr(self, 'scheduler', None) is not None:
                 self.scheduler.sync_job(job_id, updated)
             return True

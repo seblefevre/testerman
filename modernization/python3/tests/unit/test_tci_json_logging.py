@@ -129,10 +129,13 @@ def test_tci_writes_one_json_object_per_line(tmp_path):
 
 def test_generated_te_contains_tci_and_emits_json_from_egg_and_directory(tmp_path):
     result = build_te(tmp_path)
-    te_dir = Path(result["te_file"]).parent
+    te_file = Path(result["te_file"])
+    te_dir = te_file.parent / "te"
 
+    assert te_file == tmp_path / "test.egg"
+    assert set(result) == {"te_file"}
     assert (te_dir / "TestermanTCI.py").is_file()
-    with zipfile.ZipFile(result["te_egg"]) as egg:
+    with zipfile.ZipFile(te_file) as egg:
         names = egg.namelist()
         assert names.count("TestermanTCI.py") == 1
         assert "TestermanTTCN3.py" in names
@@ -140,7 +143,7 @@ def test_generated_te_contains_tci_and_emits_json_from_egg_and_directory(tmp_pat
         bundled_tci = egg.read("TestermanTCI.py")
     assert bundled_tci == TCI_PATH.read_bytes()
 
-    for executable in (result["te_egg"], result["te_file"]):
+    for executable in (te_file, te_dir / "__main__.py"):
         process = subprocess.run(
             [sys.executable, executable, "--log-filename", "-"],
             capture_output=True,

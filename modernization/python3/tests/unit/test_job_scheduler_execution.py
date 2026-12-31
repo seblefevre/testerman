@@ -27,14 +27,14 @@ def make_te(tmp_path, name, returncode, delay=0):
 )
 async def test_te_retcode_determines_job_status(tmp_path, returncode, expected_status):
     scheduler = JobScheduler(max_concurrent_jobs=1)
-    te_egg = make_te(tmp_path, "result", returncode)
+    te_file = make_te(tmp_path, "result", returncode)
     job = scheduler.register_job(
-        "job-result", "source", te_egg=te_egg, enqueue=False
+        "job-result", "source", te_file=te_file, enqueue=False
     )
 
     await scheduler._execute_job(job.job_id)
 
-    assert job.status == expected_status
+    assert job.state == expected_status
     assert job.retcode == returncode
     assert job.started_at is not None
     assert job.stopped_at is not None
@@ -48,7 +48,7 @@ async def test_te_retcode_determines_job_status(tmp_path, returncode, expected_s
 async def test_queued_job_has_no_te_timing_until_process_starts(tmp_path):
     scheduler = JobScheduler(max_concurrent_jobs=1)
     job = scheduler.register_job(
-        "job-queued", "source", te_egg=make_te(tmp_path, "queued", 0), enqueue=False
+        "job-queued", "source", te_file=make_te(tmp_path, "queued", 0), enqueue=False
     )
 
     assert job.started_at is None
@@ -61,18 +61,18 @@ async def test_queued_jobs_run_concurrently_up_to_limit(tmp_path):
     scheduler = JobScheduler(max_concurrent_jobs=2)
     first = make_te(tmp_path, "first", 0, delay=0.2)
     second = make_te(tmp_path, "second", 0, delay=0.2)
-    scheduler.register_job("first", "source", te_egg=first, enqueue=False)
-    scheduler.register_job("second", "source", te_egg=second, enqueue=False)
+    scheduler.register_job("first", "source", te_file=first, enqueue=False)
+    scheduler.register_job("second", "source", te_file=second, enqueue=False)
     scheduler.enqueue_job("first")
     scheduler.enqueue_job("second")
 
     await scheduler.start_execution_loop()
     try:
         for _ in range(100):
-            if all(job.status == JobStatus.COMPLETED for job in scheduler.jobs.values()):
+            if all(job.state == JobStatus.COMPLETED for job in scheduler.jobs.values()):
                 break
             await asyncio.sleep(0.02)
-        assert all(job.status == JobStatus.COMPLETED for job in scheduler.jobs.values())
+        assert all(job.state == JobStatus.COMPLETED for job in scheduler.jobs.values())
         assert all(job.retcode == 0 for job in scheduler.jobs.values())
     finally:
         await scheduler.stop_execution_loop()

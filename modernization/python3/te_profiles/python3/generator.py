@@ -118,7 +118,7 @@ class TEGenerator:
         @param ats_profile: ATS source profile (should be 'python3')
         
         @rtype: dict
-        @returns: dict with 'te_file' and 'te_egg' paths
+        @returns: dict with the executable TE egg path in 'te_file'
         """
         logger.info(f"Job {job_id}: Python 3 generator creating TE")
         
@@ -139,25 +139,22 @@ class TEGenerator:
             # Step 2: Load and render Jinja2 template
             te_code = self._render_template(job_id, ats_source, ats_file)
             
-            # Step 3: Write TE Python file
-            te_file = os.path.join(te_dir, '__main__.py')
-            with open(te_file, 'w', encoding='utf-8') as f:
+            # Step 3: Write the generated entry point into the TE directory.
+            entry_point = os.path.join(te_dir, '__main__.py')
+            with open(entry_point, 'w', encoding='utf-8') as f:
                 f.write(te_code)
-            os.chmod(te_file, 0o755)
+            os.chmod(entry_point, 0o755)
             
-            logger.info(f"Job {job_id}: TE file written to {te_file}")
+            logger.info(f"Job {job_id}: TE entry point written to {entry_point}")
             
-            # Step 4: Create Python egg package. This also copies the runtime
-            # modules beside the entry point for direct execution.
-            te_egg = os.path.join(job_dir, 'test.egg')
-            self._create_egg_package(te_dir, te_egg)
+            # Step 4: Create the executable Python egg. This also copies the
+            # runtime modules beside the entry point for direct execution.
+            te_file = os.path.join(job_dir, 'test.egg')
+            self._create_egg_package(te_dir, te_file)
             
-            logger.info(f"Job {job_id}: TE egg created at {te_egg}")
+            logger.info(f"Job {job_id}: TE egg created at {te_file}")
             
-            return {
-                'te_file': te_file,
-                'te_egg': te_egg,
-            }
+            return {'te_file': te_file}
         
         except Exception as e:
             logger.error(f"Job {job_id}: Failed to create TE: {e}")

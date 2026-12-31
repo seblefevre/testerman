@@ -207,7 +207,7 @@ def test_job_queue_persists_create_update_reload_and_delete(tmp_path):
     manager = make_manager(tmp_path)
     job = {
         "name": "persisted",
-        "status": "queued",
+        "state": "queued",
         "created_timestamp": 1.0,
         "ats_profile": "python3",
         "username": "test",
@@ -217,10 +217,10 @@ def test_job_queue_persists_create_update_reload_and_delete(tmp_path):
 
     assert manager.update_job_status("job-persisted", "running")
     reloaded = make_manager(tmp_path)
-    assert reloaded.jobs["job-persisted"]["status"] == "running"
+    assert reloaded.jobs["job-persisted"]["state"] == "running"
 
     assert reloaded.cancel_job("job-persisted")
-    assert make_manager(tmp_path).jobs["job-persisted"]["status"] == "stopped"
+    assert make_manager(tmp_path).jobs["job-persisted"]["state"] == "stopped"
     assert reloaded.delete_job("job-persisted")
     assert make_manager(tmp_path).jobs == {}
 
@@ -230,8 +230,8 @@ def test_latest_job_id_uses_submission_order_and_skips_deleted_jobs(tmp_path):
 
     manager = make_manager(tmp_path)
     manager.jobs = {
-        "job-old": {"name": "old", "status": "queued", "created_timestamp": 1.0},
-        "job-new": {"name": "new", "status": "queued", "created_timestamp": 2.0},
+        "job-old": {"name": "old", "state": "queued", "created_timestamp": 1.0},
+        "job-new": {"name": "new", "state": "queued", "created_timestamp": 2.0},
     }
     app.state.job_manager = manager
     client = TestClient(app)
@@ -262,7 +262,7 @@ def test_rest_cancels_queued_job(tmp_path):
     from services.testerman_run_api import app
 
     manager = make_manager(tmp_path)
-    manager.jobs["job-queued"] = {"name": "queued", "status": "queued"}
+    manager.jobs["job-queued"] = {"name": "queued", "state": "queued"}
     manager.queue_store.save("job-queued", manager.jobs["job-queued"], 1.0)
     app.state.job_manager = manager
     client = TestClient(app)
@@ -270,12 +270,12 @@ def test_rest_cancels_queued_job(tmp_path):
     response = client.post("/testerman/run/v1/jobs/job-queued/cancel")
 
     assert response.status_code == 200
-    assert response.json()["data"] == {"job_id": "job-queued", "status": "stopped"}
-    assert manager.jobs["job-queued"]["status"] == "stopped"
+    assert response.json()["data"] == {"job_id": "job-queued", "state": "stopped"}
+    assert manager.jobs["job-queued"]["state"] == "stopped"
 
     response = client.get("/testerman/run/v1/jobs/job-queued")
     assert response.status_code == 200
-    assert response.json()["data"]["status"] == "stopped"
+    assert response.json()["data"]["state"] == "stopped"
 
     response = client.post("/testerman/run/v1/jobs/job-queued/cancel")
     assert response.status_code == 409
@@ -284,7 +284,7 @@ def test_rest_cancels_queued_job(tmp_path):
     assert response.status_code == 404
 
     reloaded = make_manager(tmp_path)
-    assert reloaded.jobs["job-queued"]["status"] == "stopped"
+    assert reloaded.jobs["job-queued"]["state"] == "stopped"
 
     response = client.delete("/testerman/run/v1/jobs/job-queued")
     assert response.status_code == 200
@@ -298,16 +298,16 @@ def test_scheduler_persists_state_changes_and_reloads_queue(tmp_path):
 
     job_id = scheduler.register_job("job-scheduler", "source", enqueue=False)
     scheduler.enqueue_job(job_id.job_id)
-    assert store.get(job_id.job_id)["status"] == "queued"
+    assert store.get(job_id.job_id)["state"] == "queued"
 
-    job_id.status = JobStatus.RUNNING
+    job_id.state = JobStatus.RUNNING
     scheduler._persist_job(job_id)
-    assert store.get(job_id.job_id)["status"] == "running"
+    assert store.get(job_id.job_id)["state"] == "running"
 
-    job_id.status = JobStatus.PAUSED
+    job_id.state = JobStatus.PAUSED
     scheduler._persist_job(job_id)
     reloaded = JobScheduler(queue_store=JobQueueStore(str(tmp_path / "queue.sqlite")))
-    assert reloaded.jobs[job_id.job_id].status == JobStatus.PAUSED
+    assert reloaded.jobs[job_id.job_id].state == JobStatus.PAUSED
     assert reloaded.job_queue.empty()
 
     assert reloaded.delete_job(job_id.job_id)
@@ -319,11 +319,11 @@ async def test_scheduler_stop_is_persisted(tmp_path):
     store = JobQueueStore(str(tmp_path / "queue.sqlite"))
     scheduler = JobScheduler(queue_store=store)
     job = scheduler.register_job("job-async", "source", enqueue=False)
-    job.status = JobStatus.RUNNING
+    job.state = JobStatus.RUNNING
     scheduler._persist_job(job)
 
     assert await scheduler.stop_job(job.job_id)
-    assert store.get(job.job_id)["status"] == "stopped"
+    assert store.get(job.job_id)["state"] == "stopped"
 
 
 def test_manager_uses_var_root_for_queue_database(tmp_path):

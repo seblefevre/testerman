@@ -99,13 +99,13 @@ def test_te_log_client_builds_websocket_url_from_base_url():
 
 
 def test_te_command_is_recorded_and_log_path_is_assigned_at_execution(tmp_path):
-    te_egg = tmp_path / "test.egg"
-    te_egg.write_text("")
+    te_file = tmp_path / "test.egg"
+    te_file.write_text("")
     scheduler = JobScheduler(max_concurrent_jobs=1)
     job = scheduler.register_job(
         "job-command",
         "source",
-        te_egg=str(te_egg),
+        te_file=str(te_file),
         te_log_url="http://localhost:8080",
         enqueue=False,
     )
@@ -129,7 +129,7 @@ def test_scheduler_change_preserves_manager_directory():
     manager.lock = threading.RLock()
     manager.jobs = {"job-directory": {"directory": "/data/job-directory"}}
 
-    manager._on_scheduler_job_change("job-directory", {"status": "running"})
+    manager._on_scheduler_job_change("job-directory", {"state": "running"})
 
     assert manager.jobs["job-directory"]["directory"] == "/data/job-directory"
 
@@ -138,12 +138,12 @@ def test_job_details_omit_null_command_and_return_set_command(tmp_path):
     store = JobQueueStore(str(tmp_path / "queue.sqlite"))
     manager = SimpleNamespace(
         jobs={
-            "job-none": {"name": "none", "status": "queued", "created_timestamp": 0},
+            "job-none": {"name": "none", "state": "queued", "created_timestamp": 0},
             "job-set": {
                 "name": "set",
-                "status": "queued",
+                "state": "queued",
                 "created_timestamp": 0,
-                "te-command-line": "python test.egg",
+                "te_command_line": "python test.egg",
             },
         },
         resolve_job_id=lambda job_id: job_id,
@@ -151,8 +151,8 @@ def test_job_details_omit_null_command_and_return_set_command(tmp_path):
     app.state.job_manager = manager
     client = TestClient(app)
 
-    assert "te-command-line" not in client.get("/testerman/run/v1/jobs/job-none").json()["data"]
-    assert client.get("/testerman/run/v1/jobs/job-set").json()["data"]["te-command-line"] == (
+    assert "te_command_line" not in client.get("/testerman/run/v1/jobs/job-none").json()["data"]
+    assert client.get("/testerman/run/v1/jobs/job-set").json()["data"]["te_command_line"] == (
         "python test.egg"
     )
 
@@ -166,7 +166,7 @@ def test_job_details_omit_null_command_and_return_set_command(tmp_path):
     restored = JobScheduler(queue_store=JobQueueStore(str(tmp_path / "queue.sqlite")))
     assert restored.jobs[job.job_id].te_command_line == "python test.egg"
 
-    restored.sync_job(job.job_id, {"status": "running", "te-command-line": None})
+    restored.sync_job(job.job_id, {"state": "running", "te_command_line": None})
     assert restored.jobs[job.job_id].te_command_line == "python test.egg"
 
     store.save(job.job_id, {"directory": str(tmp_path / "job-data")})
@@ -174,6 +174,6 @@ def test_job_details_omit_null_command_and_return_set_command(tmp_path):
     assert store.get(job.job_id)["directory"] == str(tmp_path / "job-data")
 
     restored.jobs[job.job_id].job_directory = str(tmp_path / "job-data")
-    restored.sync_job(job.job_id, {"status": "running", "directory": None})
+    restored.sync_job(job.job_id, {"state": "running", "directory": None})
     assert restored.jobs[job.job_id].job_directory == str(tmp_path / "job-data")
     assert store.get(job.job_id)["directory"] == str(tmp_path / "job-data")
