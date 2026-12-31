@@ -19,7 +19,7 @@
 #
 # Changes from original (Python 2):
 # - Removed import TestermanMessages / TestermanNodes (not available in TE egg)
-# - IlClient replaced by stub that delegates to LocalIlClient
+# - The legacy logging stub is replaced by TeLogClient for TE-LOG ingestion
 # - XML event and payload serialization replaced by JSON Lines serialization
 # - import StringIO → import io; StringIO.StringIO() → io.StringIO()
 # - base64.encodestring() → base64.encodebytes().decode('ascii')
@@ -42,7 +42,7 @@ from typing import Any, Dict, Optional
 
 # These global variables are set during the TE initialization,
 # through initialize()
-TheIlClient = None
+TheTeLogClient = None
 MaxLogPayloadSize = 65535
 
 
@@ -62,39 +62,61 @@ def getBacktrace():
 
 
 ################################################################################
-# Il Client implementations
+# TE Log Client implementations
 ################################################################################
 
-class IlClient:
-	"""
-	Stub IlClient for the TE context.
+class TeLogClient:
+	"""Send TE log events to the server through the TE-LOG WebSocket."""
 
-	The original IlClient (Python 2) connected to the Testerman Server via
-	TestermanNodes/TestermanMessages (not available in the portable TE egg).
-	This stub simply delegates to a LocalIlClient, which writes logs to a file
-	or stdout.  A future version could reconnect to a real server.
-	"""
-	def __init__(self, jobId, serverAddress, localAddress=('', 0), logFilename=None):
-		self._local = LocalIlClient(logFilename)
+	def __init__(self, jobId, teLogUrl):
+		from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-	def sendLogNotification(self, logClass, event):
-		self._local.sendLogNotification(logClass, event)
+		if not teLogUrl:
+			raise ValueError("A TE-LOG base URL is required")
+		base = str(teLogUrl).strip()
+		if '://' not in base:
+			base = 'ws://' + base
+		parts = urlsplit(base)
+		scheme = {'http': 'ws', 'https': 'wss'}.get(parts.scheme, parts.scheme)
+		if scheme not in ('ws', 'wss') or not parts.netloc:
+			raise ValueError("TE-LOG URL must use ws, wss, http, or https")
+		path = parts.path.rstrip('/')
+		if not path.endswith('/te/log/v1'):
+			path += '/te/log/v1'
+		query = dict(parse_qsl(parts.query, keep_blank_values=True))
+		query['job_id'] = str(jobId)
+		self.jobId = str(jobId)
+		self.url = urlunsplit((scheme, parts.netloc, path, urlencode(query), ''))
+		self._connection = None
+		self.mutex = threading.RLock()
 
 	def start(self):
-		pass
+		if self._connection is not None:
+			return
+		from websockets.sync.client import connect
+		self._connection = connect(self.url)
+
+	def sendLogNotification(self, logClass, event):
+		if not isinstance(event, str):
+			event = _json_dumps(_json_value(event))
+		with self.mutex:
+			if self._connection is None:
+				self.start()
+			self._connection.send(event)
 
 	def stop(self):
-		pass
+		with self.mutex:
+			connection = self._connection
+			self._connection = None
+			if connection is not None:
+				connection.close()
 
 	def finalize(self):
-		pass
+		self.stop()
 
 
-class LocalIlClient:
-	"""
-	A local Il client that writes logs to a file or stdout instead of
-	sending log notifications to an Il Server.
-	"""
+class LocalTeLogClient:
+	"""Write log events locally for standalone TE execution."""
 	def __init__(self, logFilename=None):
 		self.logFilename = logFilename
 		self.mutex = threading.RLock()
@@ -126,30 +148,25 @@ class LocalIlClient:
 		pass
 
 
-def initialize(logFilename, ilServerAddress=None, jobId=None, maxPayloadSize=65535):
-	"""
-	Sets module variables, starts connecting the IlClient to the TL subsystem
-	or initializes the logger for local logging only.
-	"""
-	global TheIlClient
+def initialize(logFilename=None, teLogUrl=None, jobId=None, maxPayloadSize=65535):
+	"""Initialize TE-LOG WebSocket ingestion or local JSONL logging."""
+	global TheTeLogClient
 	global MaxLogPayloadSize
 
 	MaxLogPayloadSize = maxPayloadSize
 
-	if ilServerAddress and jobId:
-		TheIlClient = IlClient(jobId, serverAddress=ilServerAddress, logFilename=logFilename)
-		TheIlClient.start()
+	if teLogUrl and jobId is not None:
+		TheTeLogClient = TeLogClient(jobId, teLogUrl)
+		TheTeLogClient.start()
 	else:
-		TheIlClient = LocalIlClient(logFilename)
+		TheTeLogClient = LocalTeLogClient(logFilename)
 
 
 def finalize():
-	"""
-	Finalizes the module: stops the Il Client.
-	"""
-	if TheIlClient:
-		TheIlClient.stop()
-		TheIlClient.finalize()
+	"""Finalize the active TE log client."""
+	if TheTeLogClient:
+		TheTeLogClient.stop()
+		TheTeLogClient.finalize()
 
 
 ################################################################################
@@ -385,8 +402,8 @@ def logActionCleared(reason, tc):
 def tliLog(level, event):
 	if level not in getExcludedLogLevels():
 		# Fire a log event
-		if TheIlClient:
-			TheIlClient.sendLogNotification(level, event)
+		if TheTeLogClient:
+			TheTeLogClient.sendLogNotification(level, event)
 
 
 ################################################################################
