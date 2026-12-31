@@ -220,7 +220,7 @@ python3 core/TestermanServer.py --host 0.0.0.0 --port 9000
 python3 bin/testerman ats run /path/to/test.ats --name "My Test"
 
 # Via REST API
-curl -X POST http://127.0.0.1:8080/api/v1/jobs \
+curl -X POST http://127.0.0.1:8080/testerman/run/v1/jobs \
   -H "Content-Type: application/json" \
   -d '{
     "name": "My Test",
@@ -235,8 +235,8 @@ python3 bin/testerman job watch job_001
 python3 bin/testerman job logs job_001
 
 # Via REST API
-curl http://127.0.0.1:8080/api/v1/jobs/job_001
-curl http://127.0.0.1:8080/api/v1/jobs/job_001/logs
+curl http://127.0.0.1:8080/testerman/run/v1/jobs/job_001
+curl http://127.0.0.1:8080/testerman/run/v1/jobs/job_001/logs
 ```
 
 ## Technical Details

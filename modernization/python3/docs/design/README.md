@@ -11,6 +11,7 @@ Technical documentation for the Testerman Python 3 modernization project.
 
 ## APIs and protocols
 
+- [Architecture and API terminology](../ARCHITECTURE.md) — logical API identifiers, directions, and bindings
 - [REST + WebSocket API](api-rest-ws.md) — server-facing public API design
 - [Agent protocol](agent-protocol.md) — agent/controller gRPC design
 - [REST API endpoints](REST_API_DOCUMENTATION.md) — version and ATS endpoints

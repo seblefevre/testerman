@@ -272,9 +272,9 @@ class RateLimitMiddleware:
             burst_capacity=burst_capacity,
         )
         self.excluded_paths = excluded_paths or [
-            "/api/v1/health",
-            "/api/v1/docs",
-            "/api/v1/openapi.json",
+            "/testerman/run/v1/health",
+            "/testerman/run/v1/docs",
+            "/testerman/run/v1/openapi.json",
         ]
     
     async def __call__(self, scope, receive, send):

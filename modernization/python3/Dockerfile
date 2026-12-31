@@ -41,7 +41,7 @@ EXPOSE 8080
 
 # Health check - verify REST API is responsive
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD curl -f http://localhost:8080/api/v1/status || exit 1
+    CMD curl -f http://localhost:8080/testerman/run/v1/status || exit 1
 
 # Environment variables
 ENV PYTHONUNBUFFERED=1 \

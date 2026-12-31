@@ -88,10 +88,11 @@ class TEGenerator:
     
     def _validate_structure(self):
         """Validate that the python3 profile directory has required files."""
-        required_files = [
-            os.path.join(self.profile_dir, 'template.jinja2'),
-            os.path.join(self.profile_dir, 'TestermanTTCN3.py'),
-        ]
+        required_files = [os.path.join(self.profile_dir, 'template.jinja2')]
+        required_files.extend(
+            os.path.join(self.profile_dir, module)
+            for module in self._runtime_modules()
+        )
         
         for req_file in required_files:
             if not os.path.exists(req_file):
@@ -146,7 +147,8 @@ class TEGenerator:
             
             logger.info(f"Job {job_id}: TE file written to {te_file}")
             
-            # Step 4: Create Python egg package
+            # Step 4: Create Python egg package. This also copies the runtime
+            # modules beside the entry point for direct execution.
             te_egg = os.path.join(job_dir, 'test.egg')
             self._create_egg_package(te_dir, te_egg)
             
@@ -266,6 +268,29 @@ class TEGenerator:
         except Exception as e:
             raise Exception(f"Failed to render template: {e}")
     
+    def _copy_runtime_modules(self, te_dir: str) -> None:
+        """Copy the required runtime modules next to the generated TE."""
+        for module in self._runtime_modules():
+            source = os.path.join(self.profile_dir, module)
+            destination = os.path.join(te_dir, module)
+            if os.path.abspath(source) != os.path.abspath(destination):
+                with open(source, 'rb') as source_stream:
+                    contents = source_stream.read()
+                with open(destination, 'wb') as destination_stream:
+                    destination_stream.write(contents)
+
+    @staticmethod
+    def _runtime_modules() -> list:
+        """Return the runtime modules required by every generated TE."""
+        return [
+            'TestermanTTCN3.py',
+            'TestermanTCI.py',
+            'TestermanSA.py',
+            'TestermanPA.py',
+            'TestermanCD.py',
+            'CodecManager.py',
+        ]
+
     def _create_egg_package(self, te_dir: str, egg_path: str) -> None:
         """
         Create a Python egg package from the TE directory.
@@ -287,33 +312,21 @@ class TEGenerator:
         @type  egg_path: str
         @param egg_path: path where egg file should be created
         """
-        # All runtime modules that must be bundled inside the egg
-        modules_to_bundle = [
-            'TestermanTTCN3.py',
-            'TestermanTCI.py',
-            'TestermanSA.py',
-            'TestermanPA.py',
-            'TestermanCD.py',
-            'CodecManager.py',
-        ]
+        self._copy_runtime_modules(te_dir)
 
         try:
             with zipfile.ZipFile(egg_path, 'w', zipfile.ZIP_DEFLATED) as egg:
-                # Add all files from te_dir at the root of the zip
+                # The TE directory contains the entry point and every required
+                # runtime module, so each archive member is written only once.
                 for root, dirs, files in os.walk(te_dir):
+                    dirs[:] = [name for name in dirs if name != '__pycache__']
                     for file in files:
+                        if file.endswith(('.pyc', '.pyo')):
+                            continue
                         file_path = os.path.join(root, file)
                         arcname = os.path.relpath(file_path, te_dir)
                         egg.write(file_path, arcname)
-
-                # Bundle all Python 3 runtime modules so the TE is self-contained
-                for module in modules_to_bundle:
-                    src = os.path.join(self.profile_dir, module)
-                    if os.path.exists(src):
-                        egg.write(src, module)
-                        logger.debug(f"Bundled {module} into egg")
-                    else:
-                        logger.warning(f"{module} not found at {src}; TE may not be portable")
+                        logger.debug(f"Bundled {arcname} into egg")
 
             logger.debug(f"Egg package created: {egg_path}")
 

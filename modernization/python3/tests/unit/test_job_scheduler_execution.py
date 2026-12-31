@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from services.job_scheduler import JobScheduler, JobStatus
-from services.rest_api import app
+from services.testerman_run_api import app
 
 
 def make_te(tmp_path, name, returncode, delay=0):

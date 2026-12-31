@@ -1,26 +1,14 @@
 # -*- coding: utf-8 -*-
-"""
-WebSocket Event Streaming for Testerman REST API - Phase 3b
+"""TESTERMAN-EVENTS WebSocket event streaming."""
 
-Provides real-time event streaming to clients via WebSocket connection.
-
-Events streamed:
-- Job lifecycle (queued, running, completed, failed)
-- Test execution progress
-- Agent connectivity changes
-- System alerts and errors
-"""
-
-from fastapi import WebSocket, WebSocketDisconnect, HTTPException
-from typing import Dict, List, Set, Any, Optional
-from dataclasses import dataclass, asdict
+from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
+from typing import Dict, List, Any, Optional
+from dataclasses import dataclass
 from datetime import datetime
 import json
 import logging
 import asyncio
 from enum import Enum
-
-from core import Versions
 
 
 logger = logging.getLogger(__name__)
@@ -72,7 +60,7 @@ class Event:
     """Base event class"""
     type: EventType
     timestamp: float
-    job_id: Optional[int] = None
+    job_id: Optional[str] = None
     agent_name: Optional[str] = None
     data: Dict[str, Any] = None
     
@@ -100,7 +88,7 @@ class EventSubscription:
     
     def __init__(
         self,
-        job_ids: Optional[List[int]] = None,
+        job_ids: Optional[List[str]] = None,
         agent_names: Optional[List[str]] = None,
         event_types: Optional[List[EventType]] = None,
     ):
@@ -224,7 +212,7 @@ class EventManager:
         limit: int = 100,
         offset: int = 0,
         event_type: Optional[EventType] = None,
-        job_id: Optional[int] = None,
+        job_id: Optional[str] = None,
     ) -> tuple[List[Event], int]:
         """
         Get historical events with optional filtering and pagination.
@@ -280,7 +268,7 @@ async def handle_websocket_connection(
         history: Number of recent events to replay on connect
     """
     # Parse filters
-    job_id_list = [int(x.strip()) for x in job_ids.split(',') if x.strip()] if job_ids else None
+    job_id_list = [x.strip() for x in job_ids.split(',') if x.strip()] if job_ids else None
     agent_name_list = [x.strip() for x in agent_names.split(',') if x.strip()] if agent_names else None
     event_type_list = None
     if event_types:
@@ -341,13 +329,36 @@ async def handle_websocket_connection(
         await manager.unregister_client(client_id)
 
 
+router = APIRouter()
+
+
+@router.websocket("/ws")
+async def websocket_endpoint(
+    websocket: WebSocket,
+    client_id: str = Query(..., description="Unique client identifier"),
+    job_ids: Optional[str] = Query(None, description="Comma-separated job IDs to subscribe to"),
+    agent_names: Optional[str] = Query(None, description="Comma-separated agent names to subscribe to"),
+    event_types: Optional[str] = Query(None, description="Comma-separated event types to subscribe to"),
+    history: int = Query(10, ge=0, le=1000, description="Number of historical events to receive"),
+) -> None:
+    """Stream TESTERMAN-EVENTS notifications to a subscribed client."""
+    await handle_websocket_connection(
+        websocket=websocket,
+        client_id=client_id,
+        job_ids=job_ids,
+        agent_names=agent_names,
+        event_types=event_types,
+        history=history,
+    )
+
+
 # ============================================================================
 # Helper Functions for Event Publishing
 # ============================================================================
 
 async def publish_job_event(
     event_type: EventType,
-    job_id: int,
+    job_id: str,
     **data
 ) -> None:
     """
@@ -393,7 +404,7 @@ async def publish_agent_event(
 
 async def publish_test_event(
     event_type: EventType,
-    job_id: int,
+    job_id: str,
     test_case_name: str,
     verdict: Optional[str] = None,
     **data

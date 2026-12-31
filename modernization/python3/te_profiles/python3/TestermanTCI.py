@@ -20,7 +20,7 @@
 # Changes from original (Python 2):
 # - Removed import TestermanMessages / TestermanNodes (not available in TE egg)
 # - IlClient replaced by stub that delegates to LocalIlClient
-# - import cgi → import html; cgi.escape() → html.escape()
+# - XML event and payload serialization replaced by JSON Lines serialization
 # - import StringIO → import io; StringIO.StringIO() → io.StringIO()
 # - base64.encodestring() → base64.encodebytes().decode('ascii')
 # - isinstance(x, unicode) → isinstance(x, str)
@@ -31,12 +31,13 @@
 ##
 
 import base64
-import html
-import sys
+import json
+import math
 import time
 import threading
 import io
 import traceback
+from typing import Any, Dict, Optional
 
 
 # These global variables are set during the TE initialization,
@@ -76,8 +77,8 @@ class IlClient:
 	def __init__(self, jobId, serverAddress, localAddress=('', 0), logFilename=None):
 		self._local = LocalIlClient(logFilename)
 
-	def sendLogNotification(self, logClass, xml):
-		self._local.sendLogNotification(logClass, xml)
+	def sendLogNotification(self, logClass, event):
+		self._local.sendLogNotification(logClass, event)
 
 	def start(self):
 		pass
@@ -98,25 +99,31 @@ class LocalIlClient:
 		self.logFilename = logFilename
 		self.mutex = threading.RLock()
 
-	def sendLogNotification(self, logClass, xml):
-		"""
-		Locally logs the notification.
-		"""
+	def sendLogNotification(self, logClass, event):
+		"""Write one JSON event as a JSON Lines record."""
 		if not self.logFilename:
 			return
 
-		self.mutex.acquire()
-		try:
+		if not isinstance(event, str):
+			event = _json_dumps(_json_value(event))
+		with self.mutex:
 			if self.logFilename == '-':
-				print(xml)
+				print(event, flush=True)
 			else:
 				try:
 					with open(self.logFilename, 'a', encoding='utf-8') as f:
-						f.write('%s\n' % xml)
+						f.write('%s\n' % event)
 				except Exception:
 					pass
-		finally:
-			self.mutex.release()
+
+	def start(self):
+		pass
+
+	def stop(self):
+		pass
+
+	def finalize(self):
+		pass
 
 
 def initialize(logFilename, ilServerAddress=None, jobId=None, maxPayloadSize=65535):
@@ -186,251 +193,225 @@ def disableLogLevel(level):
 # TLI interface: main entry point for all logging.
 ################################################################################
 
-def toXml(element, attributes, value=''):
-	return '<%s %s>%s</%s>' % (
-		element,
-		' '.join(['%s="%s"' % (k, str(v)) for k, v in attributes.items()]),
-		value,
-		element,
+def _json_dumps(value: Any) -> str:
+	"""Serialize a JSON-compatible value without non-standard NaN values."""
+	return json.dumps(
+		value, ensure_ascii=False, separators=(',', ':'), allow_nan=False
 	)
 
-def logAtsStarted(id_):
-	tliLog('core', toXml('ats-started', {'class': 'event', 'timestamp': time.time(), 'id': id_}))
 
-def logAtsStopped(id_, result, message=''):
-	tliLog('core', toXml('ats-stopped', {'class': 'event', 'timestamp': time.time(), 'id': id_, 'result': str(result)}, html.escape(message)))
-
-def logUser(message, tc=None):
-	if tc is None:
-		tliLog('user', toXml('user', {'class': 'user', 'timestamp': time.time()}, html.escape(str(message))))
-	else:
-		tliLog('user', toXml('user', {'class': 'user', 'timestamp': time.time(), 'tc': tc}, html.escape(str(message))))
-
-def logInternal(message):
-	tliLog('internal', toXml('internal', {'class': 'internal', 'timestamp': time.time()}, html.escape(str(message))))
-
-def logMessageSent(fromTc, fromPort, toTc, toPort, message, address=None):
-	if not address:
-		address = ''
-	try:
-		tliLog('event', toXml('message-sent', {
-			'class': 'event', 'timestamp': time.time(),
-			'from-tc': fromTc, 'from-port': fromPort,
-			'to-tc': toTc, 'to-port': toPort,
-		}, '%s%s' % (testermanToXml(message, 'message'), testermanToXml(address, 'address'))))
-	except Exception as e:
-		ret = getBacktrace()
-		logUser(str(e) + '\n' + str(ret))
-
-def logTestcaseCreated(id_, role):
-	tliLog('core', toXml('testcase-created', {'class': 'event', 'timestamp': time.time(), 'id': id_, 'role': role}))
-
-def logTestcaseStarted(id_, title):
-	tliLog('core', toXml('testcase-started', {'class': 'event', 'timestamp': time.time(), 'id': id_}, html.escape(str(title))))
-
-def logTestcaseStopped(id_, verdict, description):
-	tliLog('core', toXml('testcase-stopped', {'class': 'event', 'timestamp': time.time(), 'id': id_, 'verdict': verdict}, '<![CDATA[%s]]>' % (description or '')))
-
-def logTimerStarted(id_, tc, duration):
-	tliLog('event', toXml('timer-started', {'class': 'event', 'timestamp': time.time(), 'id': id_, 'duration': str(duration), 'tc': tc}))
-
-def logTimerStopped(id_, tc, runningTime):
-	tliLog('event', toXml('timer-stopped', {'class': 'event', 'timestamp': time.time(), 'id': id_, 'running-time': str(runningTime), 'tc': tc}))
-
-def logTimerExpiry(id_, tc):
-	tliLog('event', toXml('timer-expiry', {'class': 'event', 'timestamp': time.time(), 'id': id_, 'tc': tc}))
-
-def logTestComponentCreated(id_):
-	tliLog('event', toXml('tc-created', {'class': 'event', 'timestamp': time.time(), 'id': id_}))
-
-def logTestComponentStarted(id_, behaviour):
-	tliLog('event', toXml('tc-started', {'class': 'event', 'timestamp': time.time(), 'id': id_, 'behaviour': behaviour}))
-
-def logTestComponentStopped(id_, verdict, message=''):
-	tliLog('event', toXml('tc-stopped', {'class': 'event', 'timestamp': time.time(), 'id': id_, 'verdict': verdict}, html.escape(str(message))))
-
-def logTestComponentKilled(id_, message=''):
-	tliLog('event', toXml('tc-killed', {'class': 'event', 'timestamp': time.time(), 'id': id_}, html.escape(str(message))))
-
-def logVerdictUpdated(tc, verdict):
-	tliLog('event', toXml('verdict-updated', {'class': 'event', 'timestamp': time.time(), 'tc': tc, 'verdict': verdict}))
-
-def logTemplateMatch(tc, port, message, template, encodedMessage=None):
-	try:
-		if encodedMessage:
-			tliLog('match', toXml('template-match', {
-				'class': 'event', 'timestamp': time.time(), 'tc': tc, 'port': port,
-			}, '%s%s%s' % (testermanToXml(message, 'message'), testermanToXml(template, 'template'), testermanToXml(encodedMessage, 'encoded-message'))))
-		else:
-			tliLog('match', toXml('template-match', {
-				'class': 'event', 'timestamp': time.time(), 'tc': tc, 'port': port,
-			}, '%s%s' % (testermanToXml(message, 'message'), testermanToXml(template, 'template'))))
-	except Exception as e:
-		ret = getBacktrace()
-		logUser(str(e) + '\n' + str(ret))
-
-def logTemplateMismatch(tc, port, message, template, encodedMessage=None, mismatchedPath=None):
-	attributes = {'class': 'event', 'timestamp': time.time(), 'tc': tc, 'port': port}
-	if mismatchedPath:
-		attributes['path'] = mismatchedPath
-	try:
-		if encodedMessage:
-			tliLog('mismatch', toXml('template-mismatch', attributes,
-				'%s%s%s' % (testermanToXml(message, 'message'), testermanToXml(template, 'template'), testermanToXml(encodedMessage, 'encoded-message'))))
-		else:
-			tliLog('mismatch', toXml('template-mismatch', attributes,
-				'%s%s' % (testermanToXml(message, 'message'), testermanToXml(template, 'template'))))
-	except Exception as e:
-		ret = getBacktrace()
-		logUser(str(e) + '\n' + str(ret))
-
-def logTimeoutBranchSelected(id_):
-	tliLog('match', toXml('timeout-branch', {'class': 'event', 'timestamp': time.time(), 'id': id_}))
-
-def logDoneBranchSelected(id_):
-	tliLog('match', toXml('done-branch', {'class': 'event', 'timestamp': time.time(), 'id': id_}))
-
-def logKilledBranchSelected(id_):
-	tliLog('match', toXml('killed-branch', {'class': 'event', 'timestamp': time.time(), 'id': id_}))
-
-def logSystemSent(tsiPort, label, payload, sutAddress=None):
-	if sutAddress is None:
-		sutAddress = ''
-	tliLog('system', toXml('system-sent', {'class': 'system', 'timestamp': time.time(), 'tsi-port': tsiPort},
-		'%s%s%s' % (testermanToXml(label, 'label'), testermanToXml(payload, 'payload'), testermanToXml(sutAddress, 'sut-address'))))
-
-def logSystemReceived(tsiPort, label, payload, sutAddress=None):
-	if sutAddress is None:
-		sutAddress = ''
-	tliLog('system', toXml('system-received', {'class': 'system', 'timestamp': time.time(), 'tsi-port': tsiPort},
-		'%s%s%s' % (testermanToXml(label, 'label'), testermanToXml(payload, 'payload'), testermanToXml(sutAddress, 'sut-address'))))
-
-def logActionRequested(message, timeout, tc):
-	tliLog('action', toXml('action-requested', {'class': 'action', 'timestamp': time.time(), 'timeout': timeout, 'tc': tc},
-		'%s' % testermanToXml(message, 'message')))
-
-def logActionCleared(reason, tc):
-	tliLog('action', toXml('action-cleared', {'class': 'action', 'timestamp': time.time(), 'tc': tc, 'reason': reason}))
-
-def tliLog(level, xml):
-	if level not in getExcludedLogLevels():
-		# Fire a log event
-		if TheIlClient:
-			TheIlClient.sendLogNotification(level, xml)
-
-
-################################################################################
-# Main Testerman log format: XML serializer
-################################################################################
-
-def testermanToXml(obj, element):
-	"""
-	Serializes a Testerman structure to an XML representation in an element named element.
-
-	@type  obj: python object
-	@param obj: the structure to serialize
-	@type  element: string
-	@param element: the name of the element to build.
-
-	@rtype: str
-	@returns: the XML encoded string representing the structure.
-	"""
-	(value, encoding) = _testermanToXml(obj)
-	if encoding:
-		return '<%s encoding="%s">%s</%s>' % (element, encoding, value, element)
-	else:
-		return '<%s>%s</%s>' % (element, value, element)
-
-def _testermanToXml(obj):
-	"""
-	@rtype: (str, str or None)
-	@returns: a tuple (data, encoding), encoding is None if none was applied.
-	"""
-	# Tries to apply the 'to message' transformation (useful for template proxies)
+def _json_value(obj: Any) -> Any:
+	"""Convert a Testerman value to a JSON-compatible Python value."""
 	try:
 		obj = obj.toMessage()
 	except Exception:
 		pass
 
 	if isinstance(obj, list):
-		ret = ['<l>']
-		for item in obj:
-			ret.append(testermanToXml(item, 'i'))
-		ret.append('</l>')
-		return (''.join(ret), None)
+		return [_json_value(item) for item in obj]
 
 	if isinstance(obj, tuple):
 		if len(obj) != 2:
-			return ('', None)
-		(choiceName, choiceValue) = obj
-		(value, encoding) = _testermanToXml(choiceValue)
-		if encoding:
-			ret = '<c n="%s" encoding="%s">%s</c>' % (convertToAttribute(str(choiceName)), encoding, value)
-		else:
-			ret = '<c n="%s">%s</c>' % (convertToAttribute(str(choiceName)), value)
-		return (ret, None)
+			return None
+		choice_name, choice_value = obj
+		return {
+			'choice': str(choice_name),
+			'value': _json_value(choice_value),
+		}
 
 	if isinstance(obj, dict):
-		ret = ['<r>']  # record
-		for fieldName, fieldValue in obj.items():
-			value, encoding = _testermanToXml(fieldValue)
-			if encoding:
-				ret.append('<f n="%s" encoding="%s">%s</f>' % (convertToAttribute(str(fieldName)), encoding, value))
-			else:
-				ret.append('<f n="%s">%s</f>' % (convertToAttribute(str(fieldName)), value))
-		ret.append('</r>')
-		return (''.join(ret), None)
+		return {
+			str(field_name): _json_value(field_value)
+			for field_name, field_value in obj.items()
+		}
 
-	# Other (simple) types.
-	encoding = None
+	if isinstance(obj, (bytes, bytearray, memoryview)):
+		return {
+			'encoding': 'base64',
+			'value': base64.b64encode(bytes(obj)).decode('ascii'),
+		}
 
-	if isinstance(obj, bytes):
-		# Raw bytes: always base64 encode
-		ret = base64.encodebytes(obj).decode('ascii')
-		encoding = 'base64'
-	elif isinstance(obj, str):
-		# Unicode string in Python 3
+	if isinstance(obj, str):
 		if not isPrintable(obj):
-			# base64-encode the UTF-8 representation
-			ret = base64.encodebytes(obj.encode('utf-8')).decode('ascii')
-			encoding = 'base64'
-		else:
-			ret = html.escape(obj)
-	else:
-		# Numeric types, bool, None, custom objects: convert to string
-		try:
-			s = str(obj)
-			if not isPrintable(s):
-				ret = base64.encodebytes(s.encode('utf-8')).decode('ascii')
-				encoding = 'base64'
-			else:
-				ret = html.escape(s)
-		except Exception:
-			ret = ''
+			return {
+				'encoding': 'base64',
+				'value': base64.b64encode(obj.encode('utf-8')).decode('ascii'),
+			}
+		return obj
 
-	return (ret, encoding)
+	if obj is None or isinstance(obj, (bool, int)):
+		return obj
+
+	if isinstance(obj, float):
+		return obj if math.isfinite(obj) else str(obj)
+
+	try:
+		value = str(obj)
+	except Exception:
+		return ''
+	if not isPrintable(value):
+		return {
+			'encoding': 'base64',
+			'value': base64.b64encode(value.encode('utf-8')).decode('ascii'),
+		}
+	return value
 
 
-def convertToAttribute(value):
-	"""
-	Escapes the usual characters so that the value can be used as an attribute value.
-	"""
-	return html.escape(str(value), quote=True)
+def toJson(element: str, attributes: Dict[str, Any], value: Any = None) -> str:
+	"""Return one Testerman log event as a compact JSON object string."""
+	event = {'event': element}
+	event.update(_json_value(attributes))
+	if 'timestamp' in event:
+		event['ts'] = event.pop('timestamp')
+	if value is not None:
+		event['value'] = _json_value(value)
+	return _json_dumps(event)
 
-def convertToElement(e):
-	"""
-	Makes sure e can be used as a valid element name.
-	"""
-	ret = e
-	if e and (e[0] >= '0') and (e[0] <= '9'):
-		ret = "_%s" % e
-	ret = ret.replace('#', '')
-	return ret
 
-def isPrintable(s):
+def logAtsStarted(id_):
+	tliLog('core', toJson('ats-started', {'class': 'event', 'ts': time.time(), 'id': id_}))
+
+def logAtsStopped(id_, result, message=''):
+	tliLog('core', toJson('ats-stopped', {'class': 'event', 'ts': time.time(), 'id': id_, 'result': str(result)}, message))
+
+def logUser(message, tc=None):
+	attributes = {'class': 'user', 'ts': time.time()}
+	if tc is not None:
+		attributes['tc'] = tc
+	tliLog('user', toJson('user', attributes, str(message)))
+
+def logInternal(message):
+	tliLog('internal', toJson('internal', {'class': 'internal', 'ts': time.time()}, str(message)))
+
+def logMessageSent(fromTc, fromPort, toTc, toPort, message, address=None):
+	if not address:
+		address = ''
+	try:
+		tliLog('event', toJson('message-sent', {
+			'class': 'event', 'ts': time.time(),
+			'from-tc': fromTc, 'from-port': fromPort,
+			'to-tc': toTc, 'to-port': toPort,
+		}, {'message': message, 'address': address}))
+	except Exception as e:
+		ret = getBacktrace()
+		logUser(str(e) + '\n' + str(ret))
+
+def logTestcaseCreated(id_, role):
+	tliLog('core', toJson('testcase-created', {'class': 'event', 'ts': time.time(), 'id': id_, 'role': role}))
+
+def logTestcaseStarted(id_, title):
+	tliLog('core', toJson('testcase-started', {'class': 'event', 'ts': time.time(), 'id': id_}, str(title)))
+
+def logTestcaseStopped(id_, verdict, description):
+	tliLog('core', toJson('testcase-stopped', {'class': 'event', 'ts': time.time(), 'id': id_, 'verdict': verdict}, description or ''))
+
+def logTimerStarted(id_, tc, duration):
+	tliLog('event', toJson('timer-started', {'class': 'event', 'ts': time.time(), 'id': id_, 'duration': str(duration), 'tc': tc}))
+
+def logTimerStopped(id_, tc, runningTime):
+	tliLog('event', toJson('timer-stopped', {'class': 'event', 'ts': time.time(), 'id': id_, 'running-time': str(runningTime), 'tc': tc}))
+
+def logTimerExpiry(id_, tc):
+	tliLog('event', toJson('timer-expiry', {'class': 'event', 'ts': time.time(), 'id': id_, 'tc': tc}))
+
+def logTestComponentCreated(id_):
+	tliLog('event', toJson('tc-created', {'class': 'event', 'ts': time.time(), 'id': id_}))
+
+def logTestComponentStarted(id_, behaviour):
+	tliLog('event', toJson('tc-started', {'class': 'event', 'ts': time.time(), 'id': id_, 'behaviour': behaviour}))
+
+def logTestComponentStopped(id_, verdict, message=''):
+	tliLog('event', toJson('tc-stopped', {'class': 'event', 'ts': time.time(), 'id': id_, 'verdict': verdict}, str(message)))
+
+def logTestComponentKilled(id_, message=''):
+	tliLog('event', toJson('tc-killed', {'class': 'event', 'ts': time.time(), 'id': id_}, str(message)))
+
+def logVerdictUpdated(tc, verdict):
+	tliLog('event', toJson('verdict-updated', {'class': 'event', 'ts': time.time(), 'tc': tc, 'verdict': verdict}))
+
+def logTemplateMatch(tc, port, message, template, encodedMessage=None):
+	try:
+		value = {'message': message, 'template': template}
+		if encodedMessage:
+			value['encoded-message'] = encodedMessage
+		tliLog('match', toJson('template-match', {
+			'class': 'event', 'ts': time.time(), 'tc': tc, 'port': port,
+		}, value))
+	except Exception as e:
+		ret = getBacktrace()
+		logUser(str(e) + '\n' + str(ret))
+
+def logTemplateMismatch(tc, port, message, template, encodedMessage=None, mismatchedPath=None):
+	attributes = {'class': 'event', 'ts': time.time(), 'tc': tc, 'port': port}
+	if mismatchedPath:
+		attributes['path'] = mismatchedPath
+	try:
+		value = {'message': message, 'template': template}
+		if encodedMessage:
+			value['encoded-message'] = encodedMessage
+		tliLog('mismatch', toJson('template-mismatch', attributes, value))
+	except Exception as e:
+		ret = getBacktrace()
+		logUser(str(e) + '\n' + str(ret))
+
+def logTimeoutBranchSelected(id_):
+	tliLog('match', toJson('timeout-branch', {'class': 'event', 'ts': time.time(), 'id': id_}))
+
+def logDoneBranchSelected(id_):
+	tliLog('match', toJson('done-branch', {'class': 'event', 'ts': time.time(), 'id': id_}))
+
+def logKilledBranchSelected(id_):
+	tliLog('match', toJson('killed-branch', {'class': 'event', 'ts': time.time(), 'id': id_}))
+
+def logSystemSent(tsiPort, label, payload, sutAddress=None):
+	if sutAddress is None:
+		sutAddress = ''
+	tliLog('system', toJson('system-sent', {'class': 'system', 'ts': time.time(), 'tsi-port': tsiPort},
+		{'label': label, 'payload': payload, 'sut-address': sutAddress}))
+
+def logSystemReceived(tsiPort, label, payload, sutAddress=None):
+	if sutAddress is None:
+		sutAddress = ''
+	tliLog('system', toJson('system-received', {'class': 'system', 'ts': time.time(), 'tsi-port': tsiPort},
+		{'label': label, 'payload': payload, 'sut-address': sutAddress}))
+
+def logActionRequested(message, timeout, tc):
+	tliLog('action', toJson('action-requested', {'class': 'action', 'ts': time.time(), 'timeout': timeout, 'tc': tc},
+		{'message': message}))
+
+def logActionCleared(reason, tc):
+	tliLog('action', toJson('action-cleared', {'class': 'action', 'ts': time.time(), 'tc': tc, 'reason': reason}))
+
+def tliLog(level, event):
+	if level not in getExcludedLogLevels():
+		# Fire a log event
+		if TheIlClient:
+			TheIlClient.sendLogNotification(level, event)
+
+
+################################################################################
+# Main Testerman log format: JSON serializer
+################################################################################
+
+def testermanToJson(obj: Any, element: Optional[str] = None) -> str:
+	"""Serialize a Testerman structure to a JSON string.
+
+	``element`` is accepted for compatibility with the former XML serializer;
+	JSON payloads do not need an element name.
 	"""
-	Returns True if the string s is 'printable' (no null characters, etc.)
-	"""
-	if '\x00' in s:
-		return False
-	return True
+	return _json_dumps(_json_value(obj))
+
+
+def convertToAttribute(value: Any) -> str:
+	"""Return a string suitable for use as a JSON object key."""
+	return str(value)
+
+
+def convertToElement(e: Any) -> str:
+	"""Return a stable string representation of an event or field name."""
+	return str(e).replace('#', '')
+
+
+def isPrintable(s: str) -> bool:
+	"""Return False for strings containing XML-forbidden null characters."""
+	return '\x00' not in s

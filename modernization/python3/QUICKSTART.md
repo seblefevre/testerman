@@ -8,7 +8,7 @@ cd modernization/python3
 python3 core/TestermanServer.py
 ```
 
-Then access: http://127.0.0.1:8080/api/v1/docs
+Then access: http://127.0.0.1:8080/testerman/run/v1/docs
 
 ### Option 2: Docker (with docker-compose)
 ```bash
@@ -16,7 +16,7 @@ cd modernization/python3
 docker-compose up testerman-server
 ```
 
-Then access: http://127.0.0.1:8080/api/v1/docs
+Then access: http://127.0.0.1:8080/testerman/run/v1/docs
 
 ### Option 3: Docker (manual)
 ```bash
@@ -25,7 +25,7 @@ docker build -t testerman:latest .
 docker run -d -p 8080:8080 testerman:latest
 ```
 
-Then access: http://127.0.0.1:8080/api/v1/docs
+Then access: http://127.0.0.1:8080/testerman/run/v1/docs
 
 ---
 
@@ -93,7 +93,7 @@ docker-compose down
 python3 core/TestermanServer.py
 
 # Terminal 2: Test API
-curl http://127.0.0.1:8080/api/v1/status
+curl http://127.0.0.1:8080/testerman/run/v1/status
 
 # Expected output
 # {

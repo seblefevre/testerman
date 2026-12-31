@@ -1,20 +1,9 @@
 # -*- coding: utf-8 -*-
-"""
-Testerman REST API Server - Phase 3
-
-Replaces the legacy XML-RPC WebServices API with a modern REST + WebSocket interface.
-
-This implementation provides:
-- REST endpoints for all classic WebServices operations
-- WebSocket real-time event streaming
-- JWT-based authentication
-- Comprehensive error handling
-- OpenAPI/Swagger documentation
-"""
+"""TESTERMAN-RUN management REST API."""
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Depends, Query, File, UploadFile, Header, WebSocket, WebSocketDisconnect, Request, Response
+from fastapi import FastAPI, HTTPException, Depends, Query, File, UploadFile, Header, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.openapi.utils import get_openapi
@@ -34,11 +23,13 @@ from enum import Enum
 
 from core import Versions, Tools, ConfigManager, CounterManager
 from te_profiles.errors import ProfileNotImplementedError
-from services.websocket_events import (
+from services.testerman_events import (
     EventManager,
     EventType,
-    handle_websocket_connection,
+    router as testerman_events_router,
 )
+from services.te_log_api import router as te_log_router
+from services.job_logs import execution_log_path
 from services.middleware import RateLimitMiddleware
 
 
@@ -108,14 +99,16 @@ async def _request_validation_exception_handler(
 
 
 app = FastAPI(
-    title="Testerman REST API",
+    title="TESTERMAN-RUN",
     version=Versions.getServerVersion(),
-    description="Modern REST + WebSocket API replacing legacy XML-RPC interface",
-    docs_url="/api/v1/docs",
-    openapi_url="/api/v1/openapi.json",
+    description="Testerman Management API (REST/JSON)",
+    docs_url="/testerman/run/v1/docs",
+    openapi_url="/testerman/run/v1/openapi.json",
     lifespan=lifespan,
     default_response_class=ApiJSONResponse,
 )
+app.include_router(testerman_events_router)
+app.include_router(te_log_router)
 app.add_exception_handler(StarletteHTTPException, _http_exception_handler)
 app.add_exception_handler(RequestValidationError, _request_validation_exception_handler)
 
@@ -300,7 +293,7 @@ def compress_content(content: str) -> bytes:
 # Health & Status Endpoints
 # ============================================================================
 
-@app.get("/api/v1/health", tags=["Status"], response_model=ApiResponse)
+@app.get("/testerman/run/v1/health", tags=["Status"], response_model=ApiResponse)
 async def health_check() -> ApiResponse:
     """
     Check server health and readiness.
@@ -314,7 +307,7 @@ async def health_check() -> ApiResponse:
     )
 
 
-@app.get("/api/v1/version", tags=["Status"], response_model=VersionInfo)
+@app.get("/testerman/run/v1/version", tags=["Status"], response_model=VersionInfo)
 async def get_version() -> VersionInfo:
     """
     Get comprehensive version information.
@@ -329,7 +322,7 @@ async def get_version() -> VersionInfo:
     return get_version_info()
 
 
-@app.get("/api/v1/status", tags=["Status"], response_model=ApiResponse)
+@app.get("/testerman/run/v1/status", tags=["Status"], response_model=ApiResponse)
 async def get_status() -> ApiResponse:
     """
     Get server status and statistics.
@@ -360,7 +353,7 @@ async def get_status() -> ApiResponse:
 # Configuration Endpoints
 # ============================================================================
 
-@app.get("/api/v1/config", tags=["Configuration"], response_model=ApiResponse)
+@app.get("/testerman/run/v1/config", tags=["Configuration"], response_model=ApiResponse)
 async def get_all_config() -> ApiResponse:
     """
     Get all server configuration.
@@ -388,7 +381,7 @@ async def get_all_config() -> ApiResponse:
         )
 
 
-@app.get("/api/v1/config/{key}", tags=["Configuration"], response_model=ApiResponse)
+@app.get("/testerman/run/v1/config/{key}", tags=["Configuration"], response_model=ApiResponse)
 async def get_config_key(key: str) -> ApiResponse:
     """
     Get a specific configuration value.
@@ -432,7 +425,7 @@ class ConfigSetRequest(BaseModel):
     value: Any = Field(..., description="The configuration value to set")
 
 
-@app.put("/api/v1/config/{key}", tags=["Configuration"], response_model=ApiResponse)
+@app.put("/testerman/run/v1/config/{key}", tags=["Configuration"], response_model=ApiResponse)
 async def set_config_key(key: str, request: ConfigSetRequest) -> ApiResponse:
     """
     Set a configuration value.
@@ -469,7 +462,7 @@ async def set_config_key(key: str, request: ConfigSetRequest) -> ApiResponse:
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.get("/api/v1/backend-info", tags=["Configuration"], response_model=ApiResponse)
+@app.get("/testerman/run/v1/backend-info", tags=["Configuration"], response_model=ApiResponse)
 async def get_backend_info() -> ApiResponse:
     """
     Get backend storage information.
@@ -487,7 +480,7 @@ async def get_backend_info() -> ApiResponse:
     )
 
 
-@app.get("/api/v1/system-info", tags=["Configuration"], response_model=ApiResponse)
+@app.get("/testerman/run/v1/system-info", tags=["Configuration"], response_model=ApiResponse)
 async def get_system_info() -> ApiResponse:
     """
     Get system information.
@@ -516,7 +509,7 @@ async def get_system_info() -> ApiResponse:
 # Job Management Endpoints
 # ============================================================================
 
-@app.post("/api/v1/jobs/schedule-ats", tags=["Jobs"], response_model=ApiResponse)
+@app.post("/testerman/run/v1/jobs/schedule-ats", tags=["Jobs"], response_model=ApiResponse)
 async def schedule_ats(request: JobRequest) -> ApiResponse:
     """
     Schedule an ATS (Automated Test Script) for execution.
@@ -584,7 +577,7 @@ async def schedule_ats(request: JobRequest) -> ApiResponse:
         raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
 
 
-@app.post("/api/v1/jobs/schedule-campaign", tags=["Jobs"], response_model=ApiResponse)
+@app.post("/testerman/run/v1/jobs/schedule-campaign", tags=["Jobs"], response_model=ApiResponse)
 async def schedule_campaign(request: JobRequest) -> ApiResponse:
     """
     Schedule a campaign for execution.
@@ -618,7 +611,7 @@ async def schedule_campaign(request: JobRequest) -> ApiResponse:
 
 
 
-@app.post("/api/v1/jobs/info", tags=["Jobs"], response_model=ApiResponse)
+@app.post("/testerman/run/v1/jobs/info", tags=["Jobs"], response_model=ApiResponse)
 async def ats_info(request: AtsInfoRequest) -> ApiResponse:
     """
     Get information about an ATS file (profile, metadata).
@@ -672,7 +665,7 @@ async def ats_info(request: AtsInfoRequest) -> ApiResponse:
         raise HTTPException(status_code=500, detail=f"Failed to get ATS info: {str(e)}")
 
 
-@app.post("/api/v1/jobs/build-te", tags=["Jobs"], response_model=ApiResponse)
+@app.post("/testerman/run/v1/jobs/build-te", tags=["Jobs"], response_model=ApiResponse)
 async def build_te(request: JobRequest) -> ApiResponse:
     """
     Build a Test Executable (TE) from an ATS source.
@@ -754,7 +747,7 @@ async def build_te(request: JobRequest) -> ApiResponse:
         raise HTTPException(status_code=500, detail=f"Failed to build TE: {str(e)}")
 
 
-@app.get("/api/v1/jobs", tags=["Jobs"], response_model=ApiResponse)
+@app.get("/testerman/run/v1/jobs", tags=["Jobs"], response_model=ApiResponse)
 async def list_jobs(
     status: Optional[str] = Query(None, description="Filter by status"),
     limit: int = Query(20, description="Maximum number of jobs")
@@ -810,7 +803,7 @@ async def list_jobs(
         raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
 
 
-@app.get("/api/v1/jobs/{job_id}", tags=["Jobs"], response_model=ApiResponse)
+@app.get("/testerman/run/v1/jobs/{job_id}", tags=["Jobs"], response_model=ApiResponse)
 async def get_job_info(job_id: str) -> ApiResponse:
     """
     Get information about a scheduled/running job.
@@ -849,6 +842,11 @@ async def get_job_info(job_id: str) -> ApiResponse:
                 "ats_profile": job_info.get('ats_profile'),
                 "retcode": job_info.get('retcode'),
                 "error_message": job_info.get('error_message'),
+                "te-command-line": (
+                    job_info.get('te-command-line')
+                    if job_info.get('te-command-line') is not None
+                    else job_info.get('te_command_line')
+                ),
             },
             message="Job information retrieved"
         )
@@ -859,7 +857,7 @@ async def get_job_info(job_id: str) -> ApiResponse:
         raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
 
 
-@app.post("/api/v1/jobs/{job_id}/cancel", tags=["Jobs"], response_model=ApiResponse)
+@app.post("/testerman/run/v1/jobs/{job_id}/cancel", tags=["Jobs"], response_model=ApiResponse)
 async def cancel_job(job_id: str) -> ApiResponse:
     """Cancel a queued or running job."""
     try:
@@ -892,7 +890,7 @@ async def cancel_job(job_id: str) -> ApiResponse:
         raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
 
 
-@app.delete("/api/v1/jobs/{job_id}", tags=["Jobs"], response_model=ApiResponse)
+@app.delete("/testerman/run/v1/jobs/{job_id}", tags=["Jobs"], response_model=ApiResponse)
 async def delete_job(job_id: str) -> ApiResponse:
     """Delete a job and its persistent queue record."""
     try:
@@ -916,7 +914,7 @@ async def delete_job(job_id: str) -> ApiResponse:
         raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
 
 
-@app.get("/api/v1/jobs/{job_id}/log", tags=["Jobs"], response_model=ApiResponse)
+@app.get("/testerman/run/v1/jobs/{job_id}/log", tags=["Jobs"], response_model=ApiResponse)
 async def get_job_log(
     job_id: str,
     compress: bool = Query(False, description="Compress response with gzip")
@@ -944,9 +942,13 @@ async def get_job_log(
         job_dir = job_info.get('directory')
         
         # Try to read log file if it exists
-        log_file = os.path.join(job_dir, 'execution.log') if job_dir else None
+        log_file = job_info.get('log_filename') or (
+            execution_log_path(job_dir) if job_dir else None
+        )
+        if log_file and not os.path.isabs(log_file) and job_dir:
+            log_file = os.path.join(job_dir, log_file)
         if log_file and os.path.exists(log_file):
-            with open(log_file, 'r') as f:
+            with open(log_file, 'r', encoding='utf-8') as f:
                 log_content = f.read()
         else:
             # Return ATS source as placeholder log
@@ -971,7 +973,7 @@ async def get_job_log(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@app.post("/api/v1/jobs/{job_id}/signal", tags=["Jobs"], response_model=ApiResponse)
+@app.post("/testerman/run/v1/jobs/{job_id}/signal", tags=["Jobs"], response_model=ApiResponse)
 async def send_job_signal(
     job_id: int,
     signal: str = Query(..., description="Signal to send (pause, resume, stop, kill)")
@@ -1008,7 +1010,7 @@ async def send_job_signal(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@app.post("/api/v1/jobs/{job_id}/reschedule", tags=["Jobs"], response_model=ApiResponse)
+@app.post("/testerman/run/v1/jobs/{job_id}/reschedule", tags=["Jobs"], response_model=ApiResponse)
 async def reschedule_job(job_id: int, start_at: str = Query(...)) -> ApiResponse:
     """
     Reschedule a job to run at a different time.
@@ -1043,7 +1045,7 @@ async def reschedule_job(job_id: int, start_at: str = Query(...)) -> ApiResponse
 # File Management Endpoints
 # ============================================================================
 
-@app.get("/api/v1/files", tags=["Files"], response_model=ApiResponse)
+@app.get("/testerman/run/v1/files", tags=["Files"], response_model=ApiResponse)
 async def get_directory_listing(
     path: str = Query("/", description="Directory path to list")
 ) -> ApiResponse:
@@ -1075,7 +1077,7 @@ async def get_directory_listing(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@app.get("/api/v1/files/info", tags=["Files"], response_model=ApiResponse)
+@app.get("/testerman/run/v1/files/info", tags=["Files"], response_model=ApiResponse)
 async def get_file_info(path: str = Query(..., description="File path")) -> ApiResponse:
     """
     Get information about a file.
@@ -1103,7 +1105,7 @@ async def get_file_info(path: str = Query(..., description="File path")) -> ApiR
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@app.get("/api/v1/files/content", tags=["Files"], response_model=ApiResponse)
+@app.get("/testerman/run/v1/files/content", tags=["Files"], response_model=ApiResponse)
 async def get_file(
     path: str = Query(..., description="File path"),
     compress: bool = Query(False, description="Compress with gzip")
@@ -1142,7 +1144,7 @@ async def get_file(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@app.post("/api/v1/files/content", tags=["Files"], response_model=ApiResponse)
+@app.post("/testerman/run/v1/files/content", tags=["Files"], response_model=ApiResponse)
 async def put_file(
     path: str = Query(..., description="File path"),
     content: str = Query(..., description="File content"),
@@ -1182,7 +1184,7 @@ async def put_file(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@app.delete("/api/v1/files", tags=["Files"], response_model=ApiResponse)
+@app.delete("/testerman/run/v1/files", tags=["Files"], response_model=ApiResponse)
 async def delete_file(path: str = Query(..., description="File path")) -> ApiResponse:
     """
     Delete a file or directory.
@@ -1209,7 +1211,7 @@ async def delete_file(path: str = Query(..., description="File path")) -> ApiRes
 # Counter Endpoints
 # ============================================================================
 
-@app.get("/api/v1/counters/{counter_name}", tags=["Counters"], response_model=ApiResponse)
+@app.get("/testerman/run/v1/counters/{counter_name}", tags=["Counters"], response_model=ApiResponse)
 async def get_counter(counter_name: str) -> ApiResponse:
     """
     Get the value of a specific counter.
@@ -1234,7 +1236,7 @@ async def get_counter(counter_name: str) -> ApiResponse:
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@app.get("/api/v1/counters", tags=["Counters"], response_model=ApiResponse)
+@app.get("/testerman/run/v1/counters", tags=["Counters"], response_model=ApiResponse)
 async def get_counters(
     names: Optional[List[str]] = Query(None, description="Counter names to retrieve (all if omitted)")
 ) -> ApiResponse:
@@ -1269,7 +1271,7 @@ async def get_counters(
 # Agent Management Endpoints
 # ============================================================================
 
-@app.get("/api/v1/agents", tags=["Agents"], response_model=ApiResponse)
+@app.get("/testerman/run/v1/agents", tags=["Agents"], response_model=ApiResponse)
 async def get_registered_agents() -> ApiResponse:
     """
     Get list of registered agents.
@@ -1294,7 +1296,7 @@ async def get_registered_agents() -> ApiResponse:
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@app.get("/api/v1/probes", tags=["Agents"], response_model=ApiResponse)
+@app.get("/testerman/run/v1/probes", tags=["Agents"], response_model=ApiResponse)
 async def get_registered_probes() -> ApiResponse:
     """
     Get list of registered probes across all agents.
@@ -1319,7 +1321,7 @@ async def get_registered_probes() -> ApiResponse:
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@app.post("/api/v1/agents/{agent_name}/restart", tags=["Agents"], response_model=ApiResponse)
+@app.post("/testerman/run/v1/agents/{agent_name}/restart", tags=["Agents"], response_model=ApiResponse)
 async def restart_agent(agent_name: str) -> ApiResponse:
     """
     Restart a specific agent.
@@ -1343,64 +1345,14 @@ async def restart_agent(agent_name: str) -> ApiResponse:
 
 
 # ============================================================================
-# WebSocket & Events (Phase 3b)
+# Event History
 # ============================================================================
 
-@app.websocket("/ws")
-async def websocket_endpoint(
-    websocket: WebSocket,
-    client_id: str = Query(..., description="Unique client identifier"),
-    job_ids: Optional[str] = Query(None, description="Comma-separated job IDs to subscribe to"),
-    agent_names: Optional[str] = Query(None, description="Comma-separated agent names to subscribe to"),
-    event_types: Optional[str] = Query(None, description="Comma-separated event types to subscribe to"),
-    history: int = Query(10, ge=0, le=1000, description="Number of historical events to receive"),
-):
-    """
-    WebSocket endpoint for real-time event streaming.
-    
-    Connection Parameters:
-    - `client_id` (required): Unique identifier for this client
-    - `job_ids` (optional): Filter by job IDs (comma-separated)
-    - `agent_names` (optional): Filter by agent names (comma-separated)
-    - `event_types` (optional): Filter by event types (comma-separated)
-    - `history` (optional): Number of historical events to replay (0-1000, default 10)
-    
-    Example:
-    ```
-    ws://localhost:8080/ws?client_id=cli1&job_ids=123,124&event_types=job.completed,log.message
-    ```
-    
-    Event Messages (JSON):
-    ```json
-    {
-        "type": "job.completed",
-        "timestamp": 1705324200.5,
-        "job_id": 123,
-        "agent_name": null,
-        "data": {
-            "job_id": "job-abc123",
-            "username": "admin",
-            "test_count": 5,
-            "passed_count": 5
-        }
-    }
-    ```
-    """
-    await handle_websocket_connection(
-        websocket=websocket,
-        client_id=client_id,
-        job_ids=job_ids,
-        agent_names=agent_names,
-        event_types=event_types,
-        history=history,
-    )
-
-
-@app.get("/api/v1/events", response_model=ApiResponse)
+@app.get("/testerman/run/v1/events", response_model=ApiResponse)
 async def get_events(
     offset: int = Query(0, ge=0, description="Pagination offset"),
     limit: int = Query(100, ge=1, le=1000, description="Maximum events to return"),
-    job_id: Optional[int] = Query(None, description="Filter by job ID"),
+    job_id: Optional[str] = Query(None, description="Filter by job ID"),
     event_type: Optional[str] = Query(None, description="Filter by event type"),
     agent_name: Optional[str] = Query(None, description="Filter by agent name"),
 ):
@@ -1494,7 +1446,7 @@ def custom_openapi():
 
         ## API Versioning
 
-        All endpoints use `/api/v1/` prefix. Breaking changes will increment major version.
+        All endpoints use `/testerman/run/v1/` prefix. Breaking changes will increment major version.
 
         ## Authentication
 

@@ -52,8 +52,7 @@ INCONC = "inconc"
 # TE global variables (set from command line at startup)
 ################################################################################
 
-__IlServerIp = None
-__IlServerPort = None
+__TeLogUrl = None
 __TacsIp = None
 __TacsPort = None
 __JobId = None
@@ -80,88 +79,18 @@ __TS_NAME = {{ ts_name | pyrepr }}
 
 __SCRIPT_METADATA = {{ metadata | pyrepr }}
 
-__Default__IlServerPort = {{ il_port | pyrepr }}
 __Default__TacsPort = {{ tacs_port | pyrepr }}
 
 ################################################################################
-# Stub modules: TestermanTCI, TestermanSA, TestermanPA
+# Bundled Testerman runtime modules
 #
-# Minimal stubs for standalone execution.
-# In a full server-controlled deployment these would be replaced by real modules.
+# The generator copies these modules beside __main__.py and includes them in
+# the egg. Both execution modes therefore use the same JSON TCI logger.
 ################################################################################
 
-class _TestermanTCIStub:
-    """Stub for TestermanTCI (logging / Xc event infrastructure)."""
-
-    def initialize(self, ilServerAddress=None, jobId=None, logFilename=None,
-                   maxPayloadSize=None):
-        import logging
-        fmt = '%(asctime)s [%(levelname)s] %(message)s'
-        datefmt = '%Y-%m-%d %H:%M:%S'
-        if logFilename and logFilename != '-':
-            logging.basicConfig(filename=logFilename, level=logging.DEBUG,
-                                format=fmt, datefmt=datefmt)
-        else:
-            logging.basicConfig(stream=sys.stdout, level=logging.INFO,
-                                format=fmt, datefmt=datefmt)
-
-    def logInternal(self, msg):
-        print(f"[INTERNAL] {msg}", file=sys.stderr)
-
-    def logUser(self, msg):
-        print(f"[USER] {msg}")
-
-    def logAtsStarted(self, id_):
-        self.logInternal(f"ATS started: {id_}")
-
-    def logAtsStopped(self, id_, result):
-        self.logInternal(f"ATS stopped: {id_}, result={result}")
-
-    def finalize(self):
-        pass
-
-    def getBacktrace(self):
-        import traceback
-        return traceback.format_exc()
-
-
-class _TestermanSAStub:
-    """Stub for TestermanSA (System Adapter / probe infrastructure)."""
-
-    def initialize(self, tacsAddress):
-        pass
-
-    def finalize(self):
-        pass
-
-
-class _TestermanPAStub:
-    """Stub for TestermanPA (Platform Adapter / process management)."""
-
-    def initialize(self):
-        pass
-
-    def finalize(self):
-        pass
-
-    def killChildren(self):
-        pass
-
-
-TestermanTCI = _TestermanTCIStub()
-TestermanSA = _TestermanSAStub()
-TestermanPA = _TestermanPAStub()
-
-# Override stubs with the real implementations if they are bundled in this egg.
-# When running from an egg, Python's zipimport makes all bundled modules
-# importable automatically; the imports below will succeed and replace the
-# lightweight stubs defined above.
-try:
-    import TestermanTCI
-    import TestermanSA
-    import TestermanPA
-except ImportError:
-    pass  # No bundled modules – keep using the stubs defined above
+import TestermanTCI
+import TestermanSA
+import TestermanPA
 
 ################################################################################
 # Command-line argument parsing
@@ -179,7 +108,7 @@ def __getVersion():
 
 
 def __parseArgs():
-    global __IlServerIp, __IlServerPort, __TacsIp, __TacsPort
+    global __TeLogUrl, __TacsIp, __TacsPort
     global __LogFilename, __JobId, __InputSessionFilename, __OutputSessionFilename
     global __SelectedGroups, __ProbePaths, __CodecPaths
     global inputSession
@@ -214,14 +143,10 @@ def __parseArgs():
     # Server-controlled options (hidden, for internal server use only)
     parser.add_argument("--server-controlled", action="store_true",
         help=argparse.SUPPRESS)
-    parser.add_argument("--job-id", metavar="ID", type=int,
+    parser.add_argument("--job-id", metavar="ID",
         help=argparse.SUPPRESS)
-    parser.add_argument("--remote-log-filename", metavar="FILE",
+    parser.add_argument("--te-log-url", metavar="URL",
         help=argparse.SUPPRESS)
-    parser.add_argument("--il-ip", metavar="ADDRESS",
-        help=argparse.SUPPRESS)
-    parser.add_argument("--il-port", metavar="PORT", type=int,
-        default=__Default__IlServerPort, help=argparse.SUPPRESS)
 
     args = parser.parse_args()
 
@@ -238,8 +163,7 @@ def __parseArgs():
         # Standalone execution
         __TacsIp = args.tacs_ip
         __TacsPort = args.tacs_port
-        __IlServerIp = None
-        __IlServerPort = None
+        __TeLogUrl = None
         __LogFilename = args.log_filename
         __InputSessionFilename = args.input_session_filename
         __OutputSessionFilename = args.output_session_filename
@@ -252,11 +176,9 @@ def __parseArgs():
             sys.exit(0)
     else:
         # Server-controlled execution
-        __IlServerIp = args.il_ip
-        __IlServerPort = args.il_port
+        __TeLogUrl = args.te_log_url
         __TacsIp = args.tacs_ip
         __TacsPort = args.tacs_port
-        __LogFilename = args.remote_log_filename
         __JobId = args.job_id
         __InputSessionFilename = args.input_session_filename
         __OutputSessionFilename = args.output_session_filename
@@ -264,14 +186,8 @@ def __parseArgs():
         if not __JobId:
             sys.stderr.write("A job ID is mandatory in server-controlled mode.\n")
             sys.exit(RETURN_CODE_TE_ERROR)
-        if not __LogFilename:
-            sys.stderr.write("A log filename is mandatory in server-controlled mode.\n")
-            sys.exit(RETURN_CODE_TE_ERROR)
-        if not __TacsIp:
-            sys.stderr.write("A TACS IP address is mandatory in server-controlled mode.\n")
-            sys.exit(RETURN_CODE_TE_ERROR)
-        if not __IlServerIp:
-            sys.stderr.write("An Il Server IP is mandatory in server-controlled mode.\n")
+        if not __TeLogUrl:
+            sys.stderr.write("A TE-LOG URL is mandatory in server-controlled mode.\n")
             sys.exit(RETURN_CODE_TE_ERROR)
 
 
@@ -334,9 +250,9 @@ def __scanPlugins(paths, label):
             TestermanTCI.logUser(f"WARNING: unable to scan {label} path {path}: {e}")
 
 
-def __initializeLogger(ilServerIp, ilServerPort, jobId, logFilename, maxPayloadSize):
+def __initializeLogger(teLogUrl, jobId, logFilename, maxPayloadSize):
     TestermanTCI.initialize(
-        ilServerAddress=(ilServerIp, ilServerPort) if ilServerIp else None,
+        teLogUrl=teLogUrl,
         jobId=jobId,
         logFilename=logFilename,
         maxPayloadSize=maxPayloadSize,
@@ -404,8 +320,7 @@ __parseArgs()
 ##
 try:
     __initializeLogger(
-        ilServerIp=__IlServerIp,
-        ilServerPort=__IlServerPort,
+        teLogUrl=__TeLogUrl,
         jobId=__JobId,
         logFilename=__LogFilename,
         maxPayloadSize=__MaxLogPayloadSize,

@@ -395,7 +395,7 @@ Uptime: 25 days 14 hours
 
 ### REST API (testerman → Server)
 
-**Base URL**: `http://server:8080/api/v1`
+**Base URL**: `http://server:8080/testerman/run/v1`
 
 #### Job Submission
 ```http

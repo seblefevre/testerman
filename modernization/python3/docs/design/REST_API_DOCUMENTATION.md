@@ -14,7 +14,7 @@ All endpoints follow RESTful conventions and return JSON responses.
 ## API Base URL
 
 ```
-http://testerman-server:8080/api/v1/test
+http://testerman-server:8080/testerman/run/v1/test
 ```
 
 ## Response Format
@@ -51,7 +51,7 @@ All responses follow a standard envelope:
 
 **Endpoint**
 ```
-GET /api/v1/test/versions
+GET /testerman/run/v1/test/versions
 ```
 
 **Description**
@@ -97,7 +97,7 @@ Returns all supported test versions with their capabilities.
 
 **Example Request**
 ```bash
-curl -X GET http://localhost:8080/api/v1/test/versions
+curl -X GET http://localhost:8080/testerman/run/v1/test/versions
 ```
 
 ---
@@ -106,7 +106,7 @@ curl -X GET http://localhost:8080/api/v1/test/versions
 
 **Endpoint**
 ```
-GET /api/v1/test/versions/<version_name>
+GET /testerman/run/v1/test/versions/<version_name>
 ```
 
 **Description**
@@ -161,7 +161,7 @@ Get detailed information about a specific version.
 
 **Example Request**
 ```bash
-curl -X GET http://localhost:8080/api/v1/test/versions/v3
+curl -X GET http://localhost:8080/testerman/run/v1/test/versions/v3
 ```
 
 ---
@@ -170,7 +170,7 @@ curl -X GET http://localhost:8080/api/v1/test/versions/v3
 
 **Endpoint**
 ```
-POST /api/v1/test/detect
+POST /testerman/run/v1/test/detect
 ```
 
 **Description**
@@ -224,7 +224,7 @@ Or with base64 encoding:
 
 **Example Request**
 ```bash
-curl -X POST http://localhost:8080/api/v1/test/detect \
+curl -X POST http://localhost:8080/testerman/run/v1/test/detect \
     -H "Content-Type: application/json" \
     -d '{"source": "class Test(TestCase): def body(self): setverdict(\"pass\")"}'
 ```
@@ -235,7 +235,7 @@ curl -X POST http://localhost:8080/api/v1/test/detect \
 
 **Endpoint**
 ```
-POST /api/v1/test/validate
+POST /testerman/run/v1/test/validate
 ```
 
 **Description**
@@ -279,7 +279,7 @@ Validate an ATS file for format correctness and consistency.
 
 **Example Request**
 ```bash
-curl -X POST http://localhost:8080/api/v1/test/validate \
+curl -X POST http://localhost:8080/testerman/run/v1/test/validate \
     -H "Content-Type: application/json" \
     -d '{"file_path": "/repository/my_test.py"}'
 ```
@@ -290,7 +290,7 @@ curl -X POST http://localhost:8080/api/v1/test/validate \
 
 **Endpoint**
 ```
-POST /api/v1/test/metadata
+POST /testerman/run/v1/test/metadata
 ```
 
 **Description**
@@ -349,7 +349,7 @@ Extract metadata from an ATS file.
 
 **Example Request**
 ```bash
-curl -X POST http://localhost:8080/api/v1/test/metadata \
+curl -X POST http://localhost:8080/testerman/run/v1/test/metadata \
     -H "Content-Type: application/json" \
     -d '{"file_path": "/repository/my_test.py"}'
 ```
@@ -360,7 +360,7 @@ curl -X POST http://localhost:8080/api/v1/test/metadata \
 
 **Endpoint**
 ```
-GET /api/v1/test/status
+GET /testerman/run/v1/test/status
 ```
 
 **Description**
@@ -392,7 +392,7 @@ Get overall framework status and statistics.
 
 **Example Request**
 ```bash
-curl -X GET http://localhost:8080/api/v1/test/status
+curl -X GET http://localhost:8080/testerman/run/v1/test/status
 ```
 
 ---
@@ -410,7 +410,7 @@ app = Flask(__name__)
 # ... register existing endpoints ...
 
 # Register new version endpoints
-register_version_endpoints(app, url_prefix='/api/v1/test')
+register_version_endpoints(app, url_prefix='/testerman/run/v1/test')
 
 app.run()
 ```
@@ -425,16 +425,16 @@ class CustomHTTPHandler:
     def do_GET(self, path):
         endpoints = VersionEndpoints()
         
-        if path == '/api/v1/test/versions':
+        if path == '/testerman/run/v1/test/versions':
             response, status = endpoints.list_versions()
             return self._send_response(response, status)
         
-        elif path.startswith('/api/v1/test/versions/'):
+        elif path.startswith('/testerman/run/v1/test/versions/'):
             version = path.split('/')[-1]
             response, status = endpoints.get_version(version)
             return self._send_response(response, status)
         
-        elif path == '/api/v1/test/status':
+        elif path == '/testerman/run/v1/test/status':
             response, status = endpoints.get_status()
             return self._send_response(response, status)
 ```
@@ -450,14 +450,14 @@ class CustomHTTPHandler:
 SOURCE=$(cat /repository/my_test.py)
 
 # Detect version
-VERSION=$(curl -s -X POST http://localhost:8080/api/v1/test/detect \
+VERSION=$(curl -s -X POST http://localhost:8080/testerman/run/v1/test/detect \
     -H "Content-Type: application/json" \
     -d "{\"source\": \"$SOURCE\"}" | jq '.data.version')
 
 echo "Detected version: $VERSION"
 
 # Validate
-curl -X POST http://localhost:8080/api/v1/test/validate \
+curl -X POST http://localhost:8080/testerman/run/v1/test/validate \
     -H "Content-Type: application/json" \
     -d '{"file_path": "/repository/my_test.py"}'
 ```
@@ -468,7 +468,7 @@ curl -X POST http://localhost:8080/api/v1/test/validate \
 import requests
 import json
 
-response = requests.get('http://localhost:8080/api/v1/test/versions')
+response = requests.get('http://localhost:8080/testerman/run/v1/test/versions')
 data = response.json()
 
 for version in data['data']['versions']:
@@ -481,7 +481,7 @@ for version in data['data']['versions']:
 ### Example 3: Extract Test Metadata
 
 ```javascript
-fetch('http://localhost:8080/api/v1/test/metadata', {
+fetch('http://localhost:8080/testerman/run/v1/test/metadata', {
     method: 'POST',
     headers: {
         'Content-Type': 'application/json'
@@ -530,7 +530,7 @@ limiter = Limiter(
     default_limits=["200 per day", "50 per hour"]
 )
 
-@app.route('/api/v1/test/detect', methods=['POST'])
+@app.route('/testerman/run/v1/test/detect', methods=['POST'])
 @limiter.limit("10 per minute")
 def detect_version():
     ...
@@ -560,7 +560,7 @@ def require_api_key(f):
         return f(*args, **kwargs)
     return decorated_function
 
-@app.route('/api/v1/test/versions')
+@app.route('/testerman/run/v1/test/versions')
 @require_api_key
 def list_versions():
     ...
@@ -577,7 +577,7 @@ from flask_caching import Cache
 
 cache = Cache(app, config={'CACHE_TYPE': 'simple'})
 
-@app.route('/api/v1/test/versions')
+@app.route('/testerman/run/v1/test/versions')
 @cache.cached(timeout=3600)  # Cache for 1 hour
 def list_versions():
     ...
@@ -600,18 +600,18 @@ See `tests/test_integration.py` for endpoint testing.
 
 ```bash
 # List versions
-curl http://localhost:8080/api/v1/test/versions
+curl http://localhost:8080/testerman/run/v1/test/versions
 
 # Get v3 details
-curl http://localhost:8080/api/v1/test/versions/v3
+curl http://localhost:8080/testerman/run/v1/test/versions/v3
 
 # Detect version
-curl -X POST http://localhost:8080/api/v1/test/detect \
+curl -X POST http://localhost:8080/testerman/run/v1/test/detect \
     -H "Content-Type: application/json" \
     -d '{"source": "class Test(TestCase): pass"}'
 
 # Get status
-curl http://localhost:8080/api/v1/test/status
+curl http://localhost:8080/testerman/run/v1/test/status
 ```
 
 ## Next Steps

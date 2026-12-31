@@ -10,13 +10,14 @@ ats_profiles:
     python_version: "3.10+"
     executable: "python3"
     
-    # Library paths relative to te_profiles/python3/
+    # Runtime modules copied beside the generated entry point and into the egg.
     libraries:
       - "TestermanTTCN3.py"
-      # - "TestermanSA.py"
-      # - "TestermanPA.py"
-      # - "TestermanCD.py"
-      # - "TestermanTCI.py"
+      - "TestermanTCI.py"
+      - "TestermanSA.py"
+      - "TestermanPA.py"
+      - "TestermanCD.py"
+      - "CodecManager.py"
     
     # Template for TE generation
     template: "template.jinja2"
@@ -53,10 +54,10 @@ ats_profiles:
     
     # Logging configuration
     logging:
-      # Default log output format
-      format: "[%(timestamp)s] [%(level)s] %(message)s"
+      # One JSON object per line; see TestermanTCI.toJson().
+      format: "jsonl"
       # Default log output file (relative to job directory)
-      file: "test.log"
+      file: "execution.jsonl"
       # Log to stdout
       stdout: true
       # Log to file

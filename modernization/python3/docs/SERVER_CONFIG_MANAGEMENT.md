@@ -8,9 +8,9 @@ Remote server configuration management feature allows administrators to view and
 
 ### 1. REST API Endpoints
 
-New configuration endpoints added to `/api/v1/config`:
+New configuration endpoints added to `/testerman/run/v1/config`:
 
-#### GET /api/v1/config
+#### GET /testerman/run/v1/config
 Retrieve all server configuration settings.
 
 **Response:**
@@ -28,12 +28,12 @@ Retrieve all server configuration settings.
 }
 ```
 
-#### GET /api/v1/config/{key}
+#### GET /testerman/run/v1/config/{key}
 Retrieve a specific configuration value.
 
 **Request:**
 ```
-GET /api/v1/config/testerman.server.port
+GET /testerman/run/v1/config/testerman.server.port
 ```
 
 **Response (Success):**
@@ -54,12 +54,12 @@ Status: 404
 }
 ```
 
-#### PUT /api/v1/config/{key}
+#### PUT /testerman/run/v1/config/{key}
 Set a configuration value.
 
 **Request:**
 ```
-PUT /api/v1/config/testerman.server.port
+PUT /testerman/run/v1/config/testerman.server.port
 {
   "value": 9000
 }
@@ -126,9 +126,9 @@ all_config = cm._config  # Dict[str, Any]
 ### Files Modified
 
 1. **services/rest_api.py**
-   - Enhanced `/api/v1/config` endpoint to return all configuration
-   - Added `GET /api/v1/config/{key}` endpoint
-   - Added `PUT /api/v1/config/{key}` endpoint with ConfigSetRequest model
+   - Enhanced `/testerman/run/v1/config` endpoint to return all configuration
+   - Added `GET /testerman/run/v1/config/{key}` endpoint
+   - Added `PUT /testerman/run/v1/config/{key}` endpoint with ConfigSetRequest model
    - Proper HTTP error codes (404 for missing keys, 500 for server errors)
 
 2. **core/ConfigManager.py**
@@ -182,18 +182,18 @@ testerman.server.port: 9000
 
 ```bash
 # Get all configuration
-curl http://localhost:8080/api/v1/config
+curl http://localhost:8080/testerman/run/v1/config
 
 # Get specific value
-curl http://localhost:8080/api/v1/config/testerman.server.port
+curl http://localhost:8080/testerman/run/v1/config/testerman.server.port
 
 # Set value
-curl -X PUT http://localhost:8080/api/v1/config/testerman.server.port \
+curl -X PUT http://localhost:8080/testerman/run/v1/config/testerman.server.port \
   -H "Content-Type: application/json" \
   -d '{"value": 9000}'
 
 # Handle errors
-curl -i http://localhost:8080/api/v1/config/nonexistent.key
+curl -i http://localhost:8080/testerman/run/v1/config/nonexistent.key
 # Returns: 404 Not Found
 ```
 

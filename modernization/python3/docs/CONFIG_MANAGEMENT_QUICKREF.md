@@ -20,17 +20,17 @@ testerman server config set testerman.server.port 9000
 
 ### Get All Configuration
 ```bash
-curl -X GET http://localhost:8080/api/v1/config
+curl -X GET http://localhost:8080/testerman/run/v1/config
 ```
 
 ### Get Specific Value
 ```bash
-curl -X GET http://localhost:8080/api/v1/config/testerman.server.port
+curl -X GET http://localhost:8080/testerman/run/v1/config/testerman.server.port
 ```
 
 ### Set Configuration Value
 ```bash
-curl -X PUT http://localhost:8080/api/v1/config/testerman.server.port \
+curl -X PUT http://localhost:8080/testerman/run/v1/config/testerman.server.port \
   -H "Content-Type: application/json" \
   -d '{"value": 9000}'
 ```

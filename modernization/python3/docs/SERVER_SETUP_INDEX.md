@@ -8,14 +8,14 @@
 ```bash
 cd modernization/python3
 python3 core/TestermanServer.py
-# Access: http://127.0.0.1:8080/api/v1/docs
+# Access: http://127.0.0.1:8080/testerman/run/v1/docs
 ```
 
 ### 2️⃣ Docker Compose (Recommended)
 ```bash
 cd modernization/python3
 docker-compose up testerman-server
-# Access: http://127.0.0.1:8080/api/v1/docs
+# Access: http://127.0.0.1:8080/testerman/run/v1/docs
 ```
 
 ### 3️⃣ Docker Direct
@@ -45,7 +45,7 @@ python3 test_server.py
 python3 core/TestermanServer.py
 
 # Terminal 2
-curl http://127.0.0.1:8080/api/v1/status
+curl http://127.0.0.1:8080/testerman/run/v1/status
 ```
 
 ## Documentation
@@ -105,8 +105,8 @@ python3 core/TestermanServer.py --host 0.0.0.0 --port 8080 --verbose
 
 ## API Access
 
-- **Swagger UI**: http://127.0.0.1:8080/api/v1/docs
-- **Status endpoint**: http://127.0.0.1:8080/api/v1/status
+- **Swagger UI**: http://127.0.0.1:8080/testerman/run/v1/docs
+- **Status endpoint**: http://127.0.0.1:8080/testerman/run/v1/status
 - **API version**: 1.0
 
 ## Test Results Summary
@@ -140,7 +140,7 @@ python3 core/TestermanServer.py --host 0.0.0.0 --port 8080 --verbose
 
 1. ✅ Run tests: `python3 test_server.py`
 2. ✅ Start server: `python3 core/TestermanServer.py`
-3. ✅ Test API: `curl http://localhost:8080/api/v1/status`
+3. ✅ Test API: `curl http://localhost:8080/testerman/run/v1/status`
 4. ✅ Try Docker: `docker-compose up testerman-server`
 5. 🔲 Phase 4.3: Job Execution Engine (next)
 

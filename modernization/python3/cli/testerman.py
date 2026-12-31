@@ -136,7 +136,7 @@ class ApiClient:
     
     def _url(self, endpoint: str) -> str:
         """Build full URL"""
-        return f"{self.base_url}/api/v1{endpoint}"
+        return f"{self.base_url}/testerman/run/v1{endpoint}"
     
     def submit_job(self, ats_source: str, name: str = None, 
                    parameters: Dict = None, selected_groups: List[str] = None,
@@ -658,7 +658,7 @@ class Commands:
         else:
             ws_url = f"ws://{server_url}"
         
-        ws_url = f"{ws_url.rstrip('/')}/ws/jobs/{args.job_id}/logs"
+        ws_url = f"{ws_url.rstrip('/')}/ws?client_id=testerman-cli&job_ids={args.job_id}&history=0"
         
         try:
             ws = WebSocketClient(ws_url, timeout=self.config.get_timeout())

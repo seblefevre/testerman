@@ -19,7 +19,7 @@ import logging
 import asyncio
 from collections import deque
 
-from services.websocket_events import (
+from services.testerman_events import (
     EventManager,
     EventType,
     Event,
@@ -165,7 +165,7 @@ class LogStreamer:
         
         await publish_job_event(
             event_type,
-            job_id=0,
+            job_id=job_id,
             data={
                 "job_id": job_id,
                 "message": message,

@@ -22,7 +22,7 @@ Phase 3 modernizes Testerman's communication layer by replacing the legacy XML-R
 ### 2.1 Base URL Structure
 
 ```
-REST: /api/v1/<resource>/<action>
+REST: /testerman/run/v1/<resource>/<action>
 WebSocket: /ws?client_id=<id>&filters=<json>
 gRPC: grpc://host:9090/<service>/<method> [Phase 3b+]
 ```
@@ -59,7 +59,7 @@ All responses wrapped in standard envelope:
 
 ### 3.1 Status & Information Endpoints
 
-#### `GET /api/v1/health`
+#### `GET /testerman/run/v1/health`
 **Health Check** - Verify server is running
 
 **Response**:
@@ -81,7 +81,7 @@ All responses wrapped in standard envelope:
 
 ---
 
-#### `GET /api/v1/version`
+#### `GET /testerman/run/v1/version`
 **Version Information** - Get comprehensive version details
 
 **Response**:
@@ -99,7 +99,7 @@ All responses wrapped in standard envelope:
 
 ---
 
-#### `GET /api/v1/status`
+#### `GET /testerman/run/v1/status`
 **Server Status** - Get server statistics and status
 
 **Response**:
@@ -119,7 +119,7 @@ All responses wrapped in standard envelope:
 
 ---
 
-#### `GET /api/v1/config`
+#### `GET /testerman/run/v1/config`
 **Configuration** - Get server configuration
 
 **Response**:
@@ -138,7 +138,7 @@ All responses wrapped in standard envelope:
 
 ---
 
-#### `GET /api/v1/backend-info`
+#### `GET /testerman/run/v1/backend-info`
 **Backend Information** - Get storage backend details
 
 **Response**:
@@ -158,7 +158,7 @@ All responses wrapped in standard envelope:
 
 ---
 
-#### `GET /api/v1/system-info`
+#### `GET /testerman/run/v1/system-info`
 **System Information** - Get system and platform details
 
 **Response**:
@@ -183,7 +183,7 @@ All responses wrapped in standard envelope:
 
 ### 3.2 Job Management Endpoints
 
-#### `POST /api/v1/jobs/schedule-ats`
+#### `POST /testerman/run/v1/jobs/schedule-ats`
 **Schedule ATS** - Schedule automated test script execution
 
 **Request**:
@@ -218,7 +218,7 @@ All responses wrapped in standard envelope:
 
 ---
 
-#### `POST /api/v1/jobs/schedule-campaign`
+#### `POST /testerman/run/v1/jobs/schedule-campaign`
 **Schedule Campaign** - Schedule campaign execution
 
 **Request**:
@@ -248,7 +248,7 @@ All responses wrapped in standard envelope:
 
 ---
 
-#### `GET /api/v1/jobs/{job_id}`
+#### `GET /testerman/run/v1/jobs/{job_id}`
 **Get Job Information** - Get detailed job status and metadata
 
 **Response**:
@@ -272,7 +272,7 @@ All responses wrapped in standard envelope:
 
 ---
 
-#### `GET /api/v1/jobs/{job_id}/log`
+#### `GET /testerman/run/v1/jobs/{job_id}/log`
 **Get Job Log** - Retrieve execution log
 
 **Query Parameters**:
@@ -298,7 +298,7 @@ All responses wrapped in standard envelope:
 
 ---
 
-#### `POST /api/v1/jobs/{job_id}/signal`
+#### `POST /testerman/run/v1/jobs/{job_id}/signal`
 **Send Job Signal** - Send control signal to running job
 
 **Query Parameters**:
@@ -321,7 +321,7 @@ All responses wrapped in standard envelope:
 
 ---
 
-#### `POST /api/v1/jobs/{job_id}/reschedule`
+#### `POST /testerman/run/v1/jobs/{job_id}/reschedule`
 **Reschedule Job** - Update job start time
 
 **Query Parameters**:
@@ -346,7 +346,7 @@ All responses wrapped in standard envelope:
 
 ### 3.3 File Management Endpoints
 
-#### `GET /api/v1/files`
+#### `GET /testerman/run/v1/files`
 **List Directory** - Get directory contents
 
 **Query Parameters**:
@@ -384,7 +384,7 @@ All responses wrapped in standard envelope:
 
 ---
 
-#### `GET /api/v1/files/info`
+#### `GET /testerman/run/v1/files/info`
 **Get File Information** - Get file metadata
 
 **Query Parameters**:
@@ -408,7 +408,7 @@ All responses wrapped in standard envelope:
 
 ---
 
-#### `GET /api/v1/files/content`
+#### `GET /testerman/run/v1/files/content`
 **Get File Content** - Retrieve file content
 
 **Query Parameters**:
@@ -433,7 +433,7 @@ All responses wrapped in standard envelope:
 
 ---
 
-#### `POST /api/v1/files/content`
+#### `POST /testerman/run/v1/files/content`
 **Create/Update File** - Write file content
 
 **Query Parameters**:
@@ -460,7 +460,7 @@ All responses wrapped in standard envelope:
 
 ---
 
-#### `DELETE /api/v1/files`
+#### `DELETE /testerman/run/v1/files`
 **Delete File** - Remove file or directory
 
 **Query Parameters**:
@@ -482,7 +482,7 @@ All responses wrapped in standard envelope:
 
 ---
 
-#### `POST /api/v1/files/operations`
+#### `POST /testerman/run/v1/files/operations`
 **File Operations** - Batch file operations
 
 **Request**:
@@ -517,7 +517,7 @@ All responses wrapped in standard envelope:
 
 ### 3.4 Package Management Endpoints
 
-#### `POST /api/v1/packages/create`
+#### `POST /testerman/run/v1/packages/create`
 **Create Package** - Create new package
 
 **Request**:
@@ -545,7 +545,7 @@ All responses wrapped in standard envelope:
 
 ---
 
-#### `GET /api/v1/packages/{package_id}/dependencies`
+#### `GET /testerman/run/v1/packages/{package_id}/dependencies`
 **Get Dependencies** - Get package dependencies
 
 **Response**:
@@ -564,7 +564,7 @@ All responses wrapped in standard envelope:
 
 ---
 
-#### `POST /api/v1/packages/schedule`
+#### `POST /testerman/run/v1/packages/schedule`
 **Schedule Package** - Execute package tests
 
 **Request**:
@@ -594,7 +594,7 @@ All responses wrapped in standard envelope:
 
 ### 3.5 Agent Management Endpoints
 
-#### `GET /api/v1/agents`
+#### `GET /testerman/run/v1/agents`
 **List Agents** - Get all registered agents
 
 **Response**:
@@ -625,7 +625,7 @@ All responses wrapped in standard envelope:
 
 ---
 
-#### `GET /api/v1/probes`
+#### `GET /testerman/run/v1/probes`
 **List Probes** - Get all available probes
 
 **Response**:
@@ -656,7 +656,7 @@ All responses wrapped in standard envelope:
 
 ---
 
-#### `POST /api/v1/agents/{agent_name}/deploy`
+#### `POST /testerman/run/v1/agents/{agent_name}/deploy`
 **Deploy Probe** - Deploy probe to agent
 
 **Request**:
@@ -684,7 +684,7 @@ All responses wrapped in standard envelope:
 
 ---
 
-#### `DELETE /api/v1/agents/{agent_name}/probes/{probe_name}`
+#### `DELETE /testerman/run/v1/agents/{agent_name}/probes/{probe_name}`
 **Undeploy Probe** - Remove probe from agent
 
 **Response**:
@@ -704,7 +704,7 @@ All responses wrapped in standard envelope:
 
 ---
 
-#### `POST /api/v1/agents/{agent_name}/restart`
+#### `POST /testerman/run/v1/agents/{agent_name}/restart`
 **Restart Agent** - Restart agent
 
 **Response**:
@@ -723,7 +723,7 @@ All responses wrapped in standard envelope:
 
 ---
 
-#### `POST /api/v1/agents/{agent_name}/update`
+#### `POST /testerman/run/v1/agents/{agent_name}/update`
 **Update Agent** - Update agent software
 
 **Request**:
@@ -753,7 +753,7 @@ All responses wrapped in standard envelope:
 
 ### 3.6 Counter Endpoints
 
-#### `GET /api/v1/counters/{counter_name}`
+#### `GET /testerman/run/v1/counters/{counter_name}`
 **Get Counter** - Get single counter value
 
 **Response**:
@@ -772,7 +772,7 @@ All responses wrapped in standard envelope:
 
 ---
 
-#### `GET /api/v1/counters`
+#### `GET /testerman/run/v1/counters`
 **Get Counters** - Get multiple counter values
 
 **Query Parameters**:
@@ -904,7 +904,7 @@ Large responses can be gzip-compressed:
 ```bash
 # Request compressed response
 curl -H "Accept-Encoding: gzip" \
-     "http://localhost:8080/api/v1/jobs/12345/log?compress=true"
+     "http://localhost:8080/testerman/run/v1/jobs/12345/log?compress=true"
 
 # Server returns:
 # Content-Encoding: gzip
@@ -917,7 +917,7 @@ curl -H "Accept-Encoding: gzip" \
 Large result sets support pagination:
 
 ```
-GET /api/v1/jobs?page=1&page_size=50
+GET /testerman/run/v1/jobs?page=1&page_size=50
 
 {
   "status": 200,
@@ -949,7 +949,7 @@ X-RateLimit-Reset: 1705328000
 
 ```bash
 curl -H "Authorization: Bearer <token>" \
-     "http://localhost:8080/api/v1/version"
+     "http://localhost:8080/testerman/run/v1/version"
 ```
 
 Token payload:
@@ -967,7 +967,7 @@ Token payload:
 Automatic OpenAPI documentation available at:
 
 ```
-http://localhost:8080/api/v1/docs
+http://localhost:8080/testerman/run/v1/docs
 ```
 
 Swagger UI with interactive API testing included.
@@ -976,26 +976,26 @@ Swagger UI with interactive API testing included.
 
 | XML-RPC Call | REST Endpoint | Method |
 |--------------|---------------|--------|
-| `getVersion()` | `/api/v1/version` | GET |
-| `getWsVersion()` | `/api/v1/version` | GET |
-| `scheduleAts(...)` | `/api/v1/jobs/schedule-ats` | POST |
-| `scheduleCampaign(...)` | `/api/v1/jobs/schedule-campaign` | POST |
-| `getJobInfo(...)` | `/api/v1/jobs/{job_id}` | GET |
-| `getJobLog(...)` | `/api/v1/jobs/{job_id}/log` | GET |
-| `sendSignal(...)` | `/api/v1/jobs/{job_id}/signal` | POST |
-| `rescheduleJob(...)` | `/api/v1/jobs/{job_id}/reschedule` | POST |
-| `getFile(...)` | `/api/v1/files/content` | GET |
-| `putFile(...)` | `/api/v1/files/content` | POST |
-| `getDirectoryListing(...)` | `/api/v1/files` | GET |
-| `removeFile(...)` | `/api/v1/files` | DELETE |
-| `getRegisteredAgents()` | `/api/v1/agents` | GET |
-| `getRegisteredProbes()` | `/api/v1/probes` | GET |
-| `restartAgent(...)` | `/api/v1/agents/{agent}/restart` | POST |
-| `updateAgent(...)` | `/api/v1/agents/{agent}/update` | POST |
-| `deployProbe(...)` | `/api/v1/agents/{agent}/deploy` | POST |
-| `undeployProbe(...)` | `/api/v1/agents/{agent}/probes/{probe}` | DELETE |
-| `getCounter(...)` | `/api/v1/counters/{name}` | GET |
-| `getCounters(...)` | `/api/v1/counters` | GET |
+| `getVersion()` | `/testerman/run/v1/version` | GET |
+| `getWsVersion()` | `/testerman/run/v1/version` | GET |
+| `scheduleAts(...)` | `/testerman/run/v1/jobs/schedule-ats` | POST |
+| `scheduleCampaign(...)` | `/testerman/run/v1/jobs/schedule-campaign` | POST |
+| `getJobInfo(...)` | `/testerman/run/v1/jobs/{job_id}` | GET |
+| `getJobLog(...)` | `/testerman/run/v1/jobs/{job_id}/log` | GET |
+| `sendSignal(...)` | `/testerman/run/v1/jobs/{job_id}/signal` | POST |
+| `rescheduleJob(...)` | `/testerman/run/v1/jobs/{job_id}/reschedule` | POST |
+| `getFile(...)` | `/testerman/run/v1/files/content` | GET |
+| `putFile(...)` | `/testerman/run/v1/files/content` | POST |
+| `getDirectoryListing(...)` | `/testerman/run/v1/files` | GET |
+| `removeFile(...)` | `/testerman/run/v1/files` | DELETE |
+| `getRegisteredAgents()` | `/testerman/run/v1/agents` | GET |
+| `getRegisteredProbes()` | `/testerman/run/v1/probes` | GET |
+| `restartAgent(...)` | `/testerman/run/v1/agents/{agent}/restart` | POST |
+| `updateAgent(...)` | `/testerman/run/v1/agents/{agent}/update` | POST |
+| `deployProbe(...)` | `/testerman/run/v1/agents/{agent}/deploy` | POST |
+| `undeployProbe(...)` | `/testerman/run/v1/agents/{agent}/probes/{probe}` | DELETE |
+| `getCounter(...)` | `/testerman/run/v1/counters/{name}` | GET |
+| `getCounters(...)` | `/testerman/run/v1/counters` | GET |
 
 ## 12. Implementation Phases
 
@@ -1081,7 +1081,7 @@ Swagger UI with interactive API testing included.
 
 **REST**:
 ```bash
-curl -X POST "http://localhost:8080/api/v1/jobs/schedule-ats" \
+curl -X POST "http://localhost:8080/testerman/run/v1/jobs/schedule-ats" \
   -H "Content-Type: application/json" \
   -d '{
     "source": "ats TestSuite { ... }",
@@ -1109,7 +1109,7 @@ curl -X POST "http://localhost:8080/api/v1/jobs/schedule-ats" \
 
 **REST**:
 ```bash
-curl "http://localhost:8080/api/v1/jobs/12345/log?compress=true"
+curl "http://localhost:8080/testerman/run/v1/jobs/12345/log?compress=true"
 ```
 
 ---

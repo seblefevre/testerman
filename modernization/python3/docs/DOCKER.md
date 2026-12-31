@@ -158,10 +158,10 @@ docker run --network testerman-net \
   testerman:latest
 
 # Access from host
-curl http://127.0.0.1:8080/api/v1/status
+curl http://127.0.0.1:8080/testerman/run/v1/status
 
 # Access from other containers
-curl http://testerman:8080/api/v1/status
+curl http://testerman:8080/testerman/run/v1/status
 ```
 
 ## Resource Limits
@@ -186,7 +186,7 @@ deploy:
 docker ps
 
 # Manual health check
-curl http://localhost:8080/api/v1/status
+curl http://localhost:8080/testerman/run/v1/status
 
 # In logs - HEALTHY or UNHEALTHY
 docker logs testerman-server | grep -i "health"

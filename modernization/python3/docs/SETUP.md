@@ -73,11 +73,11 @@ Expected output:
 2026-03-15 12:00:00 - TestermanServer - INFO - Configuration registered
 2026-03-15 12:00:00 - TestermanServer - INFO - JobManager initialized
 2026-03-15 12:00:00 - TestermanServer - INFO - Starting REST API server on 127.0.0.1:8080
-2026-03-15 12:00:00 - TestermanServer - INFO - REST API documentation: http://127.0.0.1:8080/api/v1/docs
+2026-03-15 12:00:00 - TestermanServer - INFO - REST API documentation: http://127.0.0.1:8080/testerman/run/v1/docs
 ```
 
 ### Access API Documentation
-Open in browser: http://127.0.0.1:8080/api/v1/docs
+Open in browser: http://127.0.0.1:8080/testerman/run/v1/docs
 
 ## Development
 
@@ -215,7 +215,7 @@ chmod 755 /tmp/testerman_jobs
 ### Check Documentation
 ```bash
 # API docs (browser)
-http://127.0.0.1:8080/api/v1/docs
+http://127.0.0.1:8080/testerman/run/v1/docs
 
 # Server logs
 tail -f /tmp/testerman_server.log

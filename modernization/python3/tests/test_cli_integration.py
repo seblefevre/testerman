@@ -96,7 +96,7 @@ class TestClientCLI(unittest.TestCase):
         client = self.ApiClient('http://localhost:8080')
         url = client._url('/jobs')
         
-        self.assertEqual(url, 'http://localhost:8080/api/v1/jobs')
+        self.assertEqual(url, 'http://localhost:8080/testerman/run/v1/jobs')
     
     @patch('urllib.request.urlopen')
     def test_api_client_list_jobs(self, mock_urlopen):

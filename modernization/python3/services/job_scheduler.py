@@ -26,13 +26,15 @@ import signal
 import sys
 import time
 import uuid
+import shlex
 
-from services.websocket_events import (
+from services.testerman_events import (
     EventManager,
     EventType,
     Event,
     publish_job_event,
 )
+from services.job_logs import execution_log_path
 
 
 logger = logging.getLogger(__name__)
@@ -69,6 +71,10 @@ class JobInfo:
     stopped_at: Optional[float] = None
     run_duration: Optional[float] = None
     te_egg: Optional[str] = None
+    te_command_line: Optional[str] = None
+    te_log_url: Optional[str] = None
+    log_filename: Optional[str] = None
+    job_directory: Optional[str] = None
     parameters: Dict[str, Any] = field(default_factory=dict)
     groups: List[str] = field(default_factory=list)
     retcode: Optional[int] = None
@@ -87,6 +93,10 @@ class JobInfo:
             "stopped_at": self.stopped_at,
             "run_duration": self.run_duration,
             "te_egg": self.te_egg,
+            "te-command-line": self.te_command_line,
+            "te_log_url": self.te_log_url,
+            "log_filename": self.log_filename,
+            "directory": self.job_directory,
             "parameters": self.parameters,
             "groups": self.groups,
             "retcode": self.retcode,
@@ -96,6 +106,11 @@ class JobInfo:
     def to_record(self) -> Dict[str, Any]:
         """Return all fields needed to restore this job after a restart."""
         record = self.to_dict()
+        # Optional metadata must not erase values already stored by the job
+        # manager when a scheduler-only job does not know them yet.
+        for name in ("te-command-line", "te_log_url", "log_filename", "directory"):
+            if record.get(name) is None:
+                record.pop(name, None)
         record["scheduled_timestamp"] = self.scheduled_timestamp
         return record
 
@@ -124,6 +139,14 @@ class JobInfo:
             stopped_at=stopped_at,
             run_duration=run_duration,
             te_egg=record.get("te_egg"),
+            te_command_line=(
+                record.get("te-command-line")
+                if record.get("te-command-line") is not None
+                else record.get("te_command_line")
+            ),
+            te_log_url=record.get("te_log_url"),
+            log_filename=record.get("log_filename"),
+            job_directory=record.get("directory") or record.get("job_directory"),
             parameters=dict(record.get("parameters", {}) or {}),
             groups=list(record.get("groups", []) or []),
             retcode=record.get("retcode"),
@@ -255,6 +278,9 @@ class JobScheduler:
         te_egg: Optional[str] = None,
         parameters: Optional[Dict[str, Any]] = None,
         groups: Optional[List[str]] = None,
+        te_log_url: Optional[str] = None,
+        log_filename: Optional[str] = None,
+        job_directory: Optional[str] = None,
     ) -> JobInfo:
         """Register a job and optionally add it to the execution queue."""
         existing = self.queue_store.get(job_id) if self.queue_store else None
@@ -271,6 +297,14 @@ class JobScheduler:
                 else datetime.now().timestamp()
             ),
             te_egg=te_egg or (existing or {}).get("te_egg"),
+            te_command_line=(
+                (existing or {}).get("te-command-line")
+                if (existing or {}).get("te-command-line") is not None
+                else (existing or {}).get("te_command_line")
+            ),
+            te_log_url=te_log_url or (existing or {}).get("te_log_url"),
+            log_filename=log_filename or (existing or {}).get("log_filename"),
+            job_directory=job_directory or (existing or {}).get("directory"),
             parameters=parameters if parameters is not None else (existing or {}).get("parameters", {}),
             groups=groups if groups is not None else (existing or {}).get("groups", []),
         )
@@ -283,14 +317,21 @@ class JobScheduler:
     def sync_job(self, job_id: str, record: Dict[str, Any]) -> None:
         """Mirror and persist a manager-side state change."""
         record = dict(record)
+        if "te-command-line" not in record and "te_command_line" in record:
+            record["te-command-line"] = record["te_command_line"]
         job = self.jobs.get(job_id)
-        if job is not None:
-            current = job.to_record()
-        elif self.queue_store is not None:
-            current = self.queue_store.get(job_id) or {}
-        else:
-            current = {}
-        current.update(record)
+        scheduler_record = job.to_record() if job is not None else {}
+        current = {}
+        if self.queue_store is not None:
+            current.update(self.queue_store.get(job_id) or {})
+        current.update(scheduler_record)
+        optional_metadata = {
+            "te-command-line", "te_log_url", "log_filename", "directory",
+        }
+        for name, value in record.items():
+            if name in optional_metadata and value is None and current.get(name) is not None:
+                continue
+            current[name] = value
         current["job_id"] = job_id
         if "ats_source" in record and "source" not in record:
             current["source"] = record["ats_source"]
@@ -302,6 +343,7 @@ class JobScheduler:
             for name in (
                 "source", "username", "status", "created_timestamp",
                 "started_at", "stopped_at", "run_duration", "te_egg",
+                "te_command_line", "te_log_url", "log_filename", "job_directory",
                 "parameters", "groups", "retcode", "error_message",
                 "scheduled_timestamp",
             ):
@@ -360,7 +402,7 @@ class JobScheduler:
         # Publish queued event
         await publish_job_event(
             EventType.JOB_QUEUED,
-            job_id=0,  # Will be numeric in real implementation
+            job_id=job_id,
             data={
                 "job_id": job_id,
                 "username": username,
@@ -398,7 +440,7 @@ class JobScheduler:
         job.status = JobStatus.PAUSED
         self._persist_job(job)
         await publish_job_event(
-            EventType.JOB_PAUSED, job_id=0, data={"job_id": job_id}
+            EventType.JOB_PAUSED, job_id=job_id, data={"job_id": job_id}
         )
         logger.info(f"Job '{job_id}' paused")
         return True
@@ -415,7 +457,7 @@ class JobScheduler:
         job.status = JobStatus.RUNNING
         self._persist_job(job)
         await publish_job_event(
-            EventType.JOB_RESUMED, job_id=0, data={"job_id": job_id}
+            EventType.JOB_RESUMED, job_id=job_id, data={"job_id": job_id}
         )
         logger.info(f"Job '{job_id}' resumed")
         return True
@@ -444,7 +486,7 @@ class JobScheduler:
         self._persist_job(job)
         await publish_job_event(
             EventType.JOB_STOPPED,
-            job_id=0,
+            job_id=job_id,
             data={"job_id": job_id, "username": job.username, "retcode": job.retcode},
         )
         logger.info(f"Job '{job_id}' stopped")
@@ -467,7 +509,7 @@ class JobScheduler:
         self._persist_job(job)
         await publish_job_event(
             EventType.JOB_STOPPED,
-            job_id=0,
+            job_id=job_id,
             data={"job_id": job_id, "username": job.username, "retcode": job.retcode},
         )
         return True
@@ -570,12 +612,23 @@ class JobScheduler:
         )
         with open(input_file, 'wb') as stream:
             pickle.dump(job.parameters, stream)
+        if not job.log_filename:
+            job.log_filename = execution_log_path(
+                job.job_directory or os.path.dirname(os.path.abspath(job.te_egg))
+            )
+        if job.te_log_url:
+            command.extend([
+                '--server-controlled',
+                '--job-id', job.job_id,
+                '--te-log-url', job.te_log_url,
+            ])
         command.extend([
             '--input-session-filename', input_file,
             '--output-session-filename', output_file,
         ])
         if job.groups:
             command.extend(['--groups', ','.join(job.groups)])
+        job.te_command_line = shlex.join(command)
         return command
 
     async def _execute_job(self, job_id: str) -> None:
@@ -599,13 +652,15 @@ class JobScheduler:
             self._persist_job(job)
             await publish_job_event(
                 EventType.JOB_RUNNING,
-                job_id=0,
+                job_id=job_id,
                 data={"job_id": job_id, "username": job.username},
             )
             logger.info(f"Job '{job_id}' execution started")
 
+            command = self._te_command(job)
+            self._persist_job(job)
             process = await asyncio.create_subprocess_exec(
-                *self._te_command(job),
+                *command,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
@@ -637,7 +692,7 @@ class JobScheduler:
             self._persist_job(job)
             await publish_job_event(
                 event_type,
-                job_id=0,
+                job_id=job_id,
                 data={
                     "job_id": job_id,
                     "username": job.username,
@@ -667,7 +722,7 @@ class JobScheduler:
             self._persist_job(job)
             await publish_job_event(
                 EventType.JOB_FAILED,
-                job_id=0,
+                job_id=job_id,
                 data={
                     "job_id": job_id,
                     "username": job.username,

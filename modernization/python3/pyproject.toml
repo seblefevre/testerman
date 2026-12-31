@@ -29,6 +29,7 @@ classifiers = [
 dependencies = [
     "jinja2>=3.0",
     "PyYAML>=6.0",
+    "websockets>=11.0",
 ]
 
 [project.optional-dependencies]

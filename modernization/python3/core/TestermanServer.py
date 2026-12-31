@@ -53,17 +53,17 @@ import time
 import tempfile
 import shutil
 from pathlib import Path
-from typing import Dict, Optional, Any
+from typing import Dict, List, Optional, Any
 
 # Add modernization/python3 to path for imports
 _modernization_path = Path(__file__).parent.parent
 sys.path.insert(0, str(_modernization_path))
 
 from core.ConfigManager import ConfigManager, instance as get_config_instance
-from services.rest_api import app as rest_api_app
+from services.testerman_run_api import app as testerman_run_app
 from services.job_scheduler import JobScheduler, JobInfo, JobStatus
 from services.log_streamer import LogStreamer, LogLevel
-from services.websocket_events import EventManager, EventType
+from services.testerman_events import EventManager, EventType
 from core.Versions import getServerVersion
 from core.JobQueueStore import JobQueueStore
 from te_profiles.errors import ProfileNotImplementedError
@@ -102,6 +102,8 @@ def setup_config() -> ConfigManager:
     # Server configuration
     cm.register('testerman.server.host', '127.0.0.1', dynamic=True)
     cm.register('testerman.server.port', 8080, dynamic=False)
+    # Optional advertised base URL for TE-LOG. When empty, host/port are used.
+    cm.register('testerman.server.base_url', '', dynamic=True)
     cm.register('testerman.server.threads', 10, dynamic=False)
     
     # Paths - allow environment variable overrides for Docker
@@ -195,6 +197,30 @@ class TestermanJobManager:
             logger.debug(f"te_profiles initialized at {self.te_profiles_root}")
         
         logger.info("JobManager initialized")
+
+    def _te_log_base_url(self) -> str:
+        """Return the advertised server base URL used by TE-LOG clients."""
+        cm = getattr(self, 'cm', None)
+
+        def config_value(key: str, default: Any) -> Any:
+            if cm is None:
+                return default
+            try:
+                value = cm.get(key)
+            except Exception:
+                value = None
+            return default if value is None else value
+
+        base_url = str(config_value('testerman.server.base_url', '')).strip()
+        if base_url:
+            return base_url.rstrip('/')
+        host = str(config_value('testerman.server.host', '127.0.0.1'))
+        port = config_value('testerman.server.port', 8080)
+        if host in ('0.0.0.0', '::'):
+            host = '127.0.0.1'
+        if ':' in host and not host.startswith('['):
+            host = f'[{host}]'
+        return f'http://{host}:{port}'
     
     def submit_job(
         self,
@@ -253,6 +279,7 @@ class TestermanJobManager:
             # Step 4: Create TE from ATS
             try:
                 te_result = self._create_te(job_id, ats_source, ats_file, ats_profile)
+                te_log_url = self._te_log_base_url()
                 
                 # Store job metadata in memory and in the persistent queue.
                 with self.lock:
@@ -267,6 +294,8 @@ class TestermanJobManager:
                         'parameters': parameters or {},
                         'groups': groups or [],
                         'directory': job_dir,
+                        'te_log_url': te_log_url,
+                        'te-command-line': None,
                         'created_timestamp': time.time(),
                         'started_at': None,
                         'stopped_at': None,
@@ -286,6 +315,8 @@ class TestermanJobManager:
                             te_egg=te_result['te_egg'],
                             parameters=parameters or {},
                             groups=groups or [],
+                            te_log_url=te_log_url,
+                            job_directory=job_dir,
                         )
                         self.scheduler.enqueue_job(job_id)
                     except Exception:
@@ -565,6 +596,9 @@ class TestermanJobManager:
                 self.jobs.pop(job_id, None)
                 return
             current = self.jobs.get(job_id, {})
+            if "directory" in record and record["directory"] is None:
+                record = dict(record)
+                record.pop("directory", None)
             current.update(record)
             self.jobs[job_id] = current
 
@@ -602,6 +636,13 @@ class TestermanJobManager:
             for field in ('started_at', 'stopped_at', 'run_duration'):
                 if job_info.get(field) is not None:
                     result[field] = job_info[field]
+            command = (
+                job_info.get('te-command-line')
+                if job_info.get('te-command-line') is not None
+                else job_info.get('te_command_line')
+            )
+            if command is not None:
+                result['te-command-line'] = command
             return result
     
     def get_job_logs(self, job_id: str) -> list:
@@ -716,12 +757,12 @@ def initialize_server() -> tuple:
     
     # Configure REST API app
     # Add job_manager to FastAPI app state for endpoint access
-    rest_api_app.state.job_manager = job_manager
-    rest_api_app.state.config = cm
+    testerman_run_app.state.job_manager = job_manager
+    testerman_run_app.state.config = cm
     
     logger.info("Server initialization complete")
     
-    return cm, job_manager, rest_api_app
+    return cm, job_manager, testerman_run_app
 
 
 # ============================================================================
@@ -770,7 +811,7 @@ Examples:
     port = cm.get('testerman.server.port')
     
     logger.info(f"Starting REST API server on {host}:{port}")
-    logger.info(f"REST API documentation: http://{host}:{port}/api/v1/docs")
+    logger.info(f"TESTERMAN-RUN documentation: http://{host}:{port}/testerman/run/v1/docs")
     logger.info(f"Job working directory: {cm.get('testerman.document_root')}")
     
     try:
@@ -795,7 +836,7 @@ Examples:
         
         class SimpleHandler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
-                if self.path == '/api/v1/status':
+                if self.path == '/testerman/run/v1/status':
                     self.send_response(200)
                     self.send_header('Content-Type', 'application/json')
                     self.end_headers()

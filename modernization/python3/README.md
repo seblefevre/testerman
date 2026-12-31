@@ -11,7 +11,7 @@ python3 -m pip install -r requirements.txt
 python3 core/TestermanServer.py
 ```
 
-Open http://127.0.0.1:8080/api/v1/docs for the API documentation. See [QUICKSTART.md](QUICKSTART.md) for Docker, CLI, and troubleshooting instructions.
+Open http://127.0.0.1:8080/testerman/run/v1/docs for the TESTERMAN-RUN API documentation. See [QUICKSTART.md](QUICKSTART.md) for Docker, CLI, and troubleshooting instructions, and [the architecture guide](docs/ARCHITECTURE.md) for the logical API terminology.
 
 ## Documentation
 

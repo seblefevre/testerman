@@ -36,8 +36,8 @@ def test_imports() -> bool:
         ('core.Versions', 'getServerVersion'),
         ('services.job_scheduler', 'JobScheduler, JobStatus'),
         ('services.log_streamer', 'LogStreamer'),
-        ('services.rest_api', 'app'),
-        ('services.websocket_events', 'EventManager'),
+        ('services.testerman_run_api', 'app'),
+        ('services.testerman_events', 'EventManager'),
     ]
     
     all_ok = True
@@ -259,7 +259,7 @@ def main():
         print("  1. Start the server:")
         print("     python3 core/TestermanServer.py")
         print("  2. Access the API:")
-        print("     http://127.0.0.1:8080/api/v1/docs")
+        print("     http://127.0.0.1:8080/testerman/run/v1/docs")
         print("  3. Or run in Docker:")
         print("     docker-compose up testerman-server")
         return 0

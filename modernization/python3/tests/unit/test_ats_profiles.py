@@ -171,7 +171,7 @@ def test_server_dispatch_includes_legacy_generator():
 
 
 def test_rest_legacy_profile_returns_not_implemented(tmp_path):
-    from services.rest_api import app
+    from services.testerman_run_api import app
 
     manager = make_manager()
     manager.document_root = str(tmp_path)
@@ -179,7 +179,7 @@ def test_rest_legacy_profile_returns_not_implemented(tmp_path):
     client = TestClient(app)
     source = ats_with_profile("legacy")
 
-    for endpoint in ("/api/v1/jobs/build-te", "/api/v1/jobs/schedule-ats"):
+    for endpoint in ("/testerman/run/v1/jobs/build-te", "/testerman/run/v1/jobs/schedule-ats"):
         response = client.post(
             endpoint,
             json={"source": source, "job_id": "legacy-check", "ats_profile": "legacy"},
@@ -188,16 +188,16 @@ def test_rest_legacy_profile_returns_not_implemented(tmp_path):
         assert response.json()["detail"] == "This profile is not implemented yet"
 
     response = client.post(
-        "/api/v1/jobs/build-te",
+        "/testerman/run/v1/jobs/build-te",
         json={"source": source, "job_id": "unknown-check", "ats_profile": "unknown"},
     )
     assert response.status_code == 400
 
 
 def test_rest_version_is_3_0_0():
-    from services.rest_api import app
+    from services.testerman_run_api import app
 
-    response = TestClient(app).get("/api/v1/version")
+    response = TestClient(app).get("/testerman/run/v1/version")
 
     assert response.status_code == 200
     assert response.json()["server_version"] == "3.0.0"
@@ -226,7 +226,7 @@ def test_job_queue_persists_create_update_reload_and_delete(tmp_path):
 
 
 def test_latest_job_id_uses_submission_order_and_skips_deleted_jobs(tmp_path):
-    from services.rest_api import app
+    from services.testerman_run_api import app
 
     manager = make_manager(tmp_path)
     manager.jobs = {
@@ -236,30 +236,30 @@ def test_latest_job_id_uses_submission_order_and_skips_deleted_jobs(tmp_path):
     app.state.job_manager = manager
     client = TestClient(app)
 
-    response = client.get("/api/v1/jobs/latest")
+    response = client.get("/testerman/run/v1/jobs/latest")
     assert response.status_code == 200
     assert response.json()["data"]["job_id"] == "job-new"
 
-    response = client.post("/api/v1/jobs/latest/cancel")
+    response = client.post("/testerman/run/v1/jobs/latest/cancel")
     assert response.status_code == 200
     assert response.json()["data"]["job_id"] == "job-new"
 
-    response = client.delete("/api/v1/jobs/latest")
+    response = client.delete("/testerman/run/v1/jobs/latest")
     assert response.status_code == 200
     assert response.json()["data"]["job_id"] == "job-new"
 
-    response = client.get("/api/v1/jobs/latest")
+    response = client.get("/testerman/run/v1/jobs/latest")
     assert response.status_code == 200
     assert response.json()["data"]["job_id"] == "job-old"
 
-    response = client.delete("/api/v1/jobs/latest")
+    response = client.delete("/testerman/run/v1/jobs/latest")
     assert response.status_code == 200
-    response = client.get("/api/v1/jobs/latest")
+    response = client.get("/testerman/run/v1/jobs/latest")
     assert response.status_code == 404
 
 
 def test_rest_cancels_queued_job(tmp_path):
-    from services.rest_api import app
+    from services.testerman_run_api import app
 
     manager = make_manager(tmp_path)
     manager.jobs["job-queued"] = {"name": "queued", "status": "queued"}
@@ -267,26 +267,26 @@ def test_rest_cancels_queued_job(tmp_path):
     app.state.job_manager = manager
     client = TestClient(app)
 
-    response = client.post("/api/v1/jobs/job-queued/cancel")
+    response = client.post("/testerman/run/v1/jobs/job-queued/cancel")
 
     assert response.status_code == 200
     assert response.json()["data"] == {"job_id": "job-queued", "status": "stopped"}
     assert manager.jobs["job-queued"]["status"] == "stopped"
 
-    response = client.get("/api/v1/jobs/job-queued")
+    response = client.get("/testerman/run/v1/jobs/job-queued")
     assert response.status_code == 200
     assert response.json()["data"]["status"] == "stopped"
 
-    response = client.post("/api/v1/jobs/job-queued/cancel")
+    response = client.post("/testerman/run/v1/jobs/job-queued/cancel")
     assert response.status_code == 409
 
-    response = client.post("/api/v1/jobs/job-missing/cancel")
+    response = client.post("/testerman/run/v1/jobs/job-missing/cancel")
     assert response.status_code == 404
 
     reloaded = make_manager(tmp_path)
     assert reloaded.jobs["job-queued"]["status"] == "stopped"
 
-    response = client.delete("/api/v1/jobs/job-queued")
+    response = client.delete("/testerman/run/v1/jobs/job-queued")
     assert response.status_code == 200
     assert "job-queued" not in manager.jobs
     assert make_manager(tmp_path).jobs == {}
@@ -343,14 +343,14 @@ def test_manager_uses_var_root_for_queue_database(tmp_path):
 
 @pytest.mark.parametrize("sample", ["legacy/core_features.ats", "core_features.ats"])
 def test_ats_info_sorts_metadata_keys_recursively(sample):
-    from services.rest_api import app
+    from services.testerman_run_api import app
 
     manager = make_manager()
     manager.document_root = "/tmp/testerman-profile-info"
     app.state.job_manager = manager
     source = (PROFILES_ROOT.parent / "samples" / sample).read_text()
 
-    response = TestClient(app).post("/api/v1/jobs/info", json={"source": source})
+    response = TestClient(app).post("/testerman/run/v1/jobs/info", json={"source": source})
 
     assert response.status_code == 200
     metadata = response.json()["data"]["metadata"]

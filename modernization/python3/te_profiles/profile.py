@@ -19,11 +19,11 @@ except ImportError:
     jinja2 = None
 
 try:
-    from .python3.generator import _smart_reindent
+    from .python3.generator import _smart_reindent, TEGenerator as Python3TEGenerator
     from .errors import ProfileNotImplementedError
     from .metadata import normalize_metadata
 except ImportError:  # Support loading this module as top-level `profile`.
-    from python3.generator import _smart_reindent
+    from python3.generator import _smart_reindent, TEGenerator as Python3TEGenerator
     from errors import ProfileNotImplementedError
     from metadata import normalize_metadata
 
@@ -256,6 +256,11 @@ class TEGenerator:
                 
                 # Make the file executable
                 os.chmod(te_path, 0o755)
+
+                if ats_profile == 'python3':
+                    Python3TEGenerator(str(self.te_profiles_root))._copy_runtime_modules(
+                        output_dir
+                    )
                 
                 return te_path
             except Exception as e:

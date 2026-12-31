@@ -30,9 +30,9 @@ testerman server config set testerman.server.port 9000
 ### Features Delivered
 
 ✅ **REST API Endpoints**
-- GET `/api/v1/config` - Retrieve all configuration
-- GET `/api/v1/config/{key}` - Retrieve specific value
-- PUT `/api/v1/config/{key}` - Update configuration value
+- GET `/testerman/run/v1/config` - Retrieve all configuration
+- GET `/testerman/run/v1/config/{key}` - Retrieve specific value
+- PUT `/testerman/run/v1/config/{key}` - Update configuration value
 
 ✅ **CLI Commands**
 - `testerman server config show` - List all configuration
@@ -88,9 +88,9 @@ testerman server config set testerman.server.port 9000
 
 ### REST API
 ```bash
-curl http://localhost:8080/api/v1/config
-curl http://localhost:8080/api/v1/config/testerman.server.port
-curl -X PUT http://localhost:8080/api/v1/config/testerman.server.port \
+curl http://localhost:8080/testerman/run/v1/config
+curl http://localhost:8080/testerman/run/v1/config/testerman.server.port
+curl -X PUT http://localhost:8080/testerman/run/v1/config/testerman.server.port \
   -H "Content-Type: application/json" -d '{"value": 9000}'
 ```
 

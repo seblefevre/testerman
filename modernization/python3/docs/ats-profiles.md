@@ -108,7 +108,7 @@ testerman ats build-te samples/core_features.ats --ats-profile python3 -o core_f
 testerman ats run samples/core_features.ats --ats-profile python3
 ```
 
-REST requests use the `ats_profile` JSON field on `/api/v1/jobs/schedule-ats` and `/api/v1/jobs/build-te`. A known profile whose generator is not implemented returns HTTP `501 Not Implemented`; an unknown profile remains an HTTP `400` client error.
+REST requests use the `ats_profile` JSON field on `/testerman/run/v1/jobs/schedule-ats` and `/testerman/run/v1/jobs/build-te`. A known profile whose generator is not implemented returns HTTP `501 Not Implemented`; an unknown profile remains an HTTP `400` client error.
 
 ## Dependencies
 

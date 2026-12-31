@@ -145,10 +145,10 @@ testerman job list --json
 The client communicates with the server via:
 
 1. **REST API** (JSON over HTTP)
-   - Job submission: `POST /api/v1/jobs`
-   - Job queries: `GET /api/v1/jobs`, `GET /api/v1/jobs/{id}`
-   - Job control: `POST /api/v1/jobs/{id}/cancel`
-   - Server status: `GET /api/v1/status`
+   - Job submission: `POST /testerman/run/v1/jobs`
+   - Job queries: `GET /testerman/run/v1/jobs`, `GET /testerman/run/v1/jobs/{id}`
+   - Job control: `POST /testerman/run/v1/jobs/{id}/cancel`
+   - Server status: `GET /testerman/run/v1/status`
 
 2. **WebSocket** (for streaming logs)
    - Live logs: `WS /ws/jobs/{job_id}/logs`
@@ -457,7 +457,7 @@ ConfigManager loads ~/.testerman/config
            ↓
 ApiClient creates HTTP POST request
            ↓
-urllib.request sends to http://server:8080/api/v1/jobs
+urllib.request sends to http://server:8080/testerman/run/v1/jobs
            ↓
 Server responds with job_id and status
            ↓

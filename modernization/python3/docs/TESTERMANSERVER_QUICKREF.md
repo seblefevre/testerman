@@ -176,8 +176,8 @@ testerman.te.capture_stdout = True
 ### Rest API Integration
 ```python
 # In main():
-rest_api_app.state.job_manager = job_manager
-rest_api_app.state.config = cm
+testerman_run_app.state.job_manager = job_manager
+testerman_run_app.state.config = cm
 
 # REST endpoints can access:
 # request.app.state.job_manager.submit_job(...)

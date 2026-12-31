@@ -82,11 +82,29 @@ The server uses `te_profiles/python3/generator.py` directly; it does not use the
 job-xxxx/
 ├── source.ats              # Original ATS source
 ├── te/
-│   └── __main__.py        # Generated Test Executable
+│   ├── __main__.py        # Generated Test Executable
+│   ├── TestermanTCI.py    # JSON Lines TCI logger
+│   └── ...                # Other required runtime modules
 └── test.egg               # Self-contained Python egg
 ```
 
-The Python 3 egg bundles the generated entry point and the runtime modules required by the template, including `TestermanTTCN3.py`, `TestermanTCI.py`, `TestermanSA.py`, `TestermanPA.py`, `TestermanCD.py`, and `CodecManager.py`.
+The Python 3 egg bundles the generated entry point and the runtime modules required by the template, including `TestermanTTCN3.py`, `TestermanTCI.py`, `TestermanSA.py`, `TestermanPA.py`, `TestermanCD.py`, and `CodecManager.py`. The same modules are copied beside `__main__.py`, so direct execution and egg execution use the same logger.
+
+## TCI JSON log format
+
+`TestermanTCI.py` writes one JSON object per line (JSON Lines). Each event has this shape:
+
+```json
+{
+  "event": "user",
+  "class": "user",
+  "ts": 1700000000.0,
+  "tc": "TC_1",
+  "value": "message"
+}
+```
+
+`event` replaces the former XML element name, and the former XML attributes are fields at the root of the event. `ts` is the numeric Unix timestamp. `value` contains the event payload and is omitted when it is `None`; empty strings, zero, and `false` are retained. Structured Testerman values become native JSON objects, arrays, strings, numbers, booleans, or null. Bytes and strings containing null characters are represented as `{"encoding": "base64", "value": "..."}`. Message, template, system, and action payloads use named fields in `value` instead of concatenated XML.
 
 ## Server and CLI Integration
 

@@ -315,8 +315,8 @@ pytest tests/ --cov=core --cov=services --cov=cli
 1. **Setup venv**: `python3 -m venv venv && source venv/bin/activate`
 2. **Install deps**: `pip install -r requirements.txt`
 3. **Run server**: `python3 core/TestermanServer.py`
-4. **Test connection**: `curl http://127.0.0.1:8080/api/v1/status`
-5. **View docs**: Open http://127.0.0.1:8080/api/v1/docs in browser
+4. **Test connection**: `curl http://127.0.0.1:8080/testerman/run/v1/status`
+5. **View docs**: Open http://127.0.0.1:8080/testerman/run/v1/docs in browser
 
 ## Summary
 

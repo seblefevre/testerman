@@ -9,8 +9,8 @@ from fastapi.testclient import TestClient
 from core import Tools
 from core.JobQueueStore import JobQueueStore
 from services.log_streamer import LogEntry, LogLevel
-from services.rest_api import app, create_response
-from services.websocket_events import Event, EventType
+from services.testerman_run_api import app, create_response
+from services.testerman_events import Event, EventType
 
 
 def test_iso_datetime_formatting_uses_utc_and_z():
@@ -71,7 +71,7 @@ def test_job_api_returns_created_at_as_iso_datetime(tmp_path):
     manager.scheduler = JobScheduler(queue_store=manager.queue_store)
     app.state.job_manager = manager
 
-    response = TestClient(app).get("/api/v1/jobs/job-1")
+    response = TestClient(app).get("/testerman/run/v1/jobs/job-1")
 
     assert response.status_code == 200
     payload = response.json()
@@ -138,8 +138,8 @@ def test_job_api_includes_set_timing_fields_and_omits_unset_fields(tmp_path):
     app.state.job_manager = manager
     client = TestClient(app)
 
-    detail = client.get("/api/v1/jobs/job-1").json()["data"]
-    listing = client.get("/api/v1/jobs").json()["data"]["jobs"][0]
+    detail = client.get("/testerman/run/v1/jobs/job-1").json()["data"]
+    listing = client.get("/testerman/run/v1/jobs").json()["data"]["jobs"][0]
     for data in (detail, listing):
         assert data["started_at"] == "1970-01-01T00:00:00Z"
         assert data["stopped_at"] == "1970-01-01T00:02:03.450000Z"
@@ -154,7 +154,7 @@ def test_job_api_includes_set_timing_fields_and_omits_unset_fields(tmp_path):
         retcode=None,
         error_message=None,
     )
-    detail = client.get("/api/v1/jobs/job-1").json()["data"]
+    detail = client.get("/testerman/run/v1/jobs/job-1").json()["data"]
     assert not {
         "started_at",
         "stopped_at",
@@ -165,7 +165,7 @@ def test_job_api_includes_set_timing_fields_and_omits_unset_fields(tmp_path):
 
 
 def test_rest_validation_errors_omit_null_values():
-    response = TestClient(app).get("/api/v1/files/info")
+    response = TestClient(app).get("/testerman/run/v1/files/info")
 
     assert response.status_code == 422
     assert "null" not in response.text
@@ -173,7 +173,7 @@ def test_rest_validation_errors_omit_null_values():
 
 
 def test_status_timestamp_remains_numeric():
-    response = TestClient(app).get("/api/v1/status")
+    response = TestClient(app).get("/testerman/run/v1/status")
 
     assert response.status_code == 200
     assert isinstance(response.json()["data"]["timestamp"], float)
@@ -182,9 +182,9 @@ def test_status_timestamp_remains_numeric():
 def test_file_info_uses_at_fields_and_upload_created_stays_boolean():
     client = TestClient(app)
 
-    info = client.get("/api/v1/files/info", params={"path": "/test.ats"})
+    info = client.get("/testerman/run/v1/files/info", params={"path": "/test.ats"})
     upload = client.post(
-        "/api/v1/files/content",
+        "/testerman/run/v1/files/content",
         params={"path": "/test.ats", "content": "content"},
     )
 
@@ -198,7 +198,7 @@ def test_file_info_uses_at_fields_and_upload_created_stays_boolean():
 
 def test_reschedule_accepts_iso_datetime_and_returns_iso_datetime():
     response = TestClient(app).post(
-        "/api/v1/jobs/1/reschedule",
+        "/testerman/run/v1/jobs/1/reschedule",
         params={"start_at": "1970-01-01T00:02:03.450000Z"},
     )
 

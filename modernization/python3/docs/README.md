@@ -28,6 +28,7 @@ This directory contains the user-facing documentation for the Python 3 moderniza
 
 ## Design and planning
 
+- [Architecture and API terminology](ARCHITECTURE.md) — logical API identifiers, directions, and bindings
 - [Design documents](design/README.md) — architecture, APIs, and protocols
 - [Plans and historical reports](plans/README.md) — phase plans and implementation reports
 - [Modernization overview](design/modernization-overview.md) — original modernization specification overview
