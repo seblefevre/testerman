@@ -78,3 +78,4 @@ Open http://127.0.0.1:8080/testerman/run/v1/docs for the TESTERMAN-RUN API docum
 ## ATS profiles
 
 The current ATS source profiles are `python3` and the deprecated `legacy` profile. The generated Test Executable is an opaque artifact; it is not a TE profile. See [ATS profiles](docs/ats-profiles.md) for selection and generation details.
+
