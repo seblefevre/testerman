@@ -31,6 +31,7 @@ from services.testerman_events import (
 from services.te_log_api import router as te_log_router
 from services.job_logs import execution_log_path
 from services.middleware import RateLimitMiddleware
+from services.ats_converter import AtsConversionError, AtsConverter
 from core.JobMetadata import normalize_job_record
 
 
@@ -182,6 +183,11 @@ class JobRequest(BaseModel):
 class AtsInfoRequest(BaseModel):
     """Request to get info about an ATS source"""
     source: str = Field(..., description="ATS source code (UTF-8)")
+
+
+class AtsConvertRequest(BaseModel):
+    """Request to convert a legacy ATS source to the Python 3 profile."""
+    source: str = Field(..., description="Legacy ATS source code (UTF-8)")
 
 
 class JobInfo(BaseModel):
@@ -610,6 +616,23 @@ async def schedule_campaign(request: JobRequest) -> ApiResponse:
         logger.exception(f"Error scheduling campaign: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
 
+
+
+@app.post("/testerman/run/v1/ats/convert", tags=["ATS"], response_model=ApiResponse)
+async def convert_ats(request: AtsConvertRequest) -> ApiResponse:
+    """Convert one legacy ATS source to a Python 3 profile ATS."""
+    try:
+        converted = AtsConverter().convert(request.source)
+        return create_response(
+            status=200,
+            data={"source": converted, "ats_profile": "python3"},
+            message="ATS converted successfully",
+        )
+    except AtsConversionError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    except Exception as error:
+        logger.exception(f"Error converting ATS: {error}")
+        raise HTTPException(status_code=500, detail="Failed to convert ATS")
 
 
 @app.post("/testerman/run/v1/jobs/info", tags=["Jobs"], response_model=ApiResponse)

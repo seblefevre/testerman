@@ -1,0 +1,207 @@
+# __METADATA__BEGIN__
+# {
+#   "description": "description",
+#   "ats_profile": "python3",
+#   "prerequisites": [
+#     "prerequisites"
+#   ],
+#   "parameters": {
+#     "PX_BIND_DN": {
+#       "default": "cn=admin,dc=grenoble,dc=ferma",
+#       "type": "string",
+#       "description": "DN to use for LDAP bind"
+#     },
+#     "PX_PASSWORD": {
+#       "default": "admin",
+#       "type": "string",
+#       "description": "Password to use for LDAP bind"
+#     },
+#     "PX_SERVER_IP": {
+#       "default": "127.0.0.1",
+#       "type": "string",
+#       "description": "LDAP server IP address"
+#     },
+#     "PX_BASE_DN": {
+#       "default": "dc=grenoble,dc=ferma",
+#       "type": "string",
+#       "description": "Base DN, appended to all DN except bind DN"
+#     }
+#   },
+#   "groups": []
+# }
+# __METADATA__END__
+##
+# Sample script for Testerman
+#
+# This ATS demonstrates and autotests the ldap.client probe.
+#
+##
+
+class TC_LDAP_CLIENT(TestCase):
+    """
+	Prerequisites:
+	a working LDAP server using the default LDAPv2 user
+	schema
+	
+	In this sample, using implicit binding only, we:
+	- search for the dn that enabled us to bind
+	- create a new sibling entry, named 'cn=test' by default
+	- modify its description once created
+	- delete this new entry 
+
+	Each step is verified with proper ldap search requests.
+	"""
+    def body(self, baseDn = '', newEntry = "test"):
+        
+        def m_ldapSearch(basedn, filter_ = '(objectClass=*)', scope = 'subtree'):
+            return ('search', {'filter': filter_, 'baseDn': basedn, 'scope': scope})
+        
+        def mw_ldapSearchResult(template = any_or_none()):
+            return ('searchResult', template)
+        
+        def m_ldapWrite(dn, attributes = []):
+            return ('write', { 'dn': dn, 'attributes': attributes })
+        
+        def m_ldapDelete(dn):
+            return ('delete', { 'dn': dn })
+        
+        def mw_writeResult(res = True):
+            return ('writeResult', res)
+        
+        def mw_deleteResult(res = True):
+            return ('deleteResult', res)
+        
+        def mw_ldapError():
+            return ('error', any())
+
+        ldapPort = self.mtc['port']
+        port_map(ldapPort, self.system['ldapServer'])
+
+        # We have 2s to complete the testcase
+        t = Timer(5.0, name = "Global watchdog")
+        t.start()
+        
+        activate([
+            [ t.TIMEOUT, 
+                lambda: log("Global timeout. Test case failed."),
+                lambda: setverdict("fail"),
+                lambda: stop()
+            ],
+            [ ldapPort.RECEIVE(),
+                lambda: log("Unexpected message received. Test case failed."),
+                lambda: setverdict("fail"),
+                lambda: stop(),
+            ]				
+        ])
+
+        # Search something
+        ldapPort.send(m_ldapSearch(basedn = baseDn, filter_ = ('cn=admin')))
+        alt([
+            [ ldapPort.RECEIVE(mw_ldapSearchResult(any())),
+                lambda: log("search results received"),
+            ],
+            [ ldapPort.RECEIVE(),
+                lambda: log("expected search result not received"),
+                lambda: setverdict('fail'),
+                lambda: stop(),
+            ]
+        ])
+        
+        # Add an entry
+        if baseDn:
+            dn = 'cn=%s,%s' % (newEntry, baseDn)
+        else:
+            dn = 'cn=%s' % newEntry
+        ldapPort.send(m_ldapWrite(dn = dn, attributes = { 
+            'cn': ['test'], 
+            'userPassword': ['{crypt}cRYOhjF5wqBRk'],
+            'objectClass': [ 'simpleSecurityObject', 'organizationalRole' ],
+            'description': [ 'testerman ldap.client test objet' ],
+            }))
+        alt([
+            [ ldapPort.RECEIVE(mw_writeResult(True)),
+                lambda: log("Entry created/updated successfully"),
+            ],
+            [ ldapPort.RECEIVE(),
+                lambda: log("Unable to create/update a test entry"),
+                lambda: setverdict('fail'),
+                lambda: stop(),
+            ]
+        ])
+
+        ldapPort.send(m_ldapSearch(basedn = baseDn, filter_ = ('cn=%s' % newEntry)))
+        alt([
+            [ ldapPort.RECEIVE(mw_ldapSearchResult([ { 'dn': dn, 'attributes': { 'description': [ 'testerman ldap.client test objet' ] }}])),
+                lambda: log("added entry found"),
+            ],
+            [ ldapPort.RECEIVE(),
+                lambda: log("added entry not found"),
+                lambda: setverdict('fail'),
+                lambda: stop(),
+            ]
+        ])
+
+        # Update the entry - update the description
+        ldapPort.send(m_ldapWrite(dn = dn, attributes = { 'description': [ 'modified description' ]}))
+        alt([
+            [ ldapPort.RECEIVE(mw_writeResult(True)),
+                lambda: log("Entry created/updated successfully"),
+            ],
+            [ ldapPort.RECEIVE(),
+                lambda: log("Unable to create/update a test entry"),
+                lambda: setverdict('fail'),
+                lambda: stop(),
+            ]
+        ])
+        ldapPort.send(m_ldapSearch(basedn = baseDn, filter_ = ('cn=%s' % newEntry)))
+        alt([
+            [ ldapPort.RECEIVE(mw_ldapSearchResult([ { 'dn': dn, 'attributes': { 'description': [ 'modified description' ] }}])),
+                lambda: log("entry modified correctly"),
+            ],
+            [ ldapPort.RECEIVE(),
+                lambda: log("modified entry not found"),
+                lambda: setverdict('fail'),
+                lambda: stop(),
+            ]
+        ])
+        
+        # Finally, delete the test entry
+        ldapPort.send(m_ldapDelete(dn = dn))
+        alt([
+            [ ldapPort.RECEIVE(mw_deleteResult(True)),
+                lambda: log("Entry deleted successfully"),
+            ],
+            [ ldapPort.RECEIVE(),
+                lambda: log("Unable to delete the test entry"),
+                lambda: setverdict('fail'),
+                lambda: stop(),
+            ]
+        ])
+        # Check the deletion
+        ldapPort.send(m_ldapSearch(basedn = baseDn, filter_ = ('cn=%s' % newEntry)))
+        alt([
+            [ ldapPort.RECEIVE(mw_ldapSearchResult([])),
+                lambda: log("entry deleted correctly"),
+            ],
+            [ ldapPort.RECEIVE(),
+                lambda: log("test entry not deleted correctly"),
+                lambda: setverdict('fail'),
+                lambda: stop(),
+            ]
+        ])
+        
+        self.setverdict("pass")
+
+
+##
+# Test Adapter Configurations
+##
+
+conf = TestAdapterConfiguration('local')
+conf.bind('ldapServer', 'probe:ldap01', 'ldap.client', server_url = 'ldap://%s' % get_variable('PX_SERVER_IP'), bind_dn = get_variable('PX_BIND_DN'), password = get_variable('PX_PASSWORD'), base_dn = get_variable('PX_BASE_DN'))
+
+##
+# Control definition
+##
+useTestAdapterConfiguration('local')
+TC_LDAP_CLIENT(id_suffix = 'LOCAL').execute()

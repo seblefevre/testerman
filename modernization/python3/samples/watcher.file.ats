@@ -1,0 +1,101 @@
+# __METADATA__BEGIN__
+# {
+#   "description": "description",
+#   "ats_profile": "python3",
+#   "prerequisites": [
+#     "prerequisites"
+#   ],
+#   "parameters": {},
+#   "groups": []
+# }
+# __METADATA__END__
+##
+# Sample script, demonstrating (and basically testing)
+# the watcher.file probe.
+#
+##
+
+TestermanTCI.enableDebugLogs()
+
+"""
+	type union FileWatcherCommand
+	{
+		any stopWatchingFiles,
+		StartWatchingFiles startWatchingFiles
+	}
+
+	type record StartWatchingFiles
+	{
+		set of charstring files, // filenames (wildcards accepted)
+		set of charstring patterns optional, // regexp patterns, defaulted to .*, first match and single match per line
+		float interval optional // delay in s between 2 file pools, defaulted to 1.0
+	}
+	
+	type record FileWatcherEvent
+	{
+		charstring filename, // the watched filename that has changed
+		charstring line, // the complete line that matched a pattern
+		charstring matched_* // * is the name of a matched group, if provided in patterns
+	}
+
+	type port FileWatcherPortType message
+	{
+		in FileWatcherCommand;
+		out FileWatcherEvent;
+	}
+"""
+
+class TC_FILE_WATCHER(TestCase):
+    """
+	Sends a DESCRIBE request to a known server,
+	and expect a valid 200 OK response with some SDP describing at least one video media.
+	"""
+    def body(self, filenames = [ "/tmp/*" ], duration = 5.0):
+        port = self.mtc['port']
+        port_map(port, self.system['logs'])
+
+        def m_startWatchingFiles(filenames, patterns = [ r'.*' ], interval = 1.0):
+                return ('startWatchingFiles', { 'files': filenames, 'patterns': patterns, 'interval': interval })
+        
+        def m_stopWatchingFiles():
+                return ('stopWatchingFiles', None)
+        
+        def mw_lineReceived():
+                return { 'line': any(), 'filename': any() }
+        
+        port.send(m_startWatchingFiles(filenames, patterns = [ r'^hello .*$']))
+        
+        # We have 5s to complete the testcase
+        t = Timer(duration, name = "Global watchdog")
+        t.start()
+        
+        alt([
+            [ port.RECEIVE(mw_lineReceived()),
+                lambda: setverdict("pass"),
+            ],
+            [ port.RECEIVE(),
+                lambda: log("Received something else than expected"),
+                lambda: setverdict("fail"),
+            ],
+            [ t.TIMEOUT, 
+                lambda: setverdict("fail"),
+                lambda: stop()
+            ],
+        ])
+            
+
+
+##
+# Test Adapter Configurations
+##
+
+conf = TestAdapterConfiguration('local')
+conf.bindByUri('logs', 'probe:logwatcher01', 'watcher.file')
+
+##
+# Control definition
+##
+
+useTestAdapterConfiguration('local')
+
+TC_FILE_WATCHER().execute(duration = 20.0)

@@ -11,6 +11,7 @@ Usage:
     testerman ats run <ats-file> -wl          # Run and watch logs only
     testerman ats run <ats-file> -wj          # Run and watch job events only
     testerman ats info <ats-file>             # Get ATS file info (profile, metadata)
+    testerman ats convert <ats-file>          # Convert legacy ATS to Python 3 profile
     testerman job list                        # List jobs
     testerman job status <job-id>             # Get job status
     testerman job logs <job-id> -w            # Follow job logs
@@ -374,6 +375,33 @@ class ApiClient:
             raise Exception(f"Server error: {detail}")
         except Exception as e:
             raise Exception(f"Failed to build TE: {e}")
+
+    def convert_ats(self, ats_source: str) -> Dict:
+        """Convert a legacy ATS source through the server conversion service."""
+        import urllib.request
+        import urllib.error
+
+        url = self._url('/ats/convert')
+        data = {'source': ats_source}
+
+        try:
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(data).encode('utf-8'),
+                headers={'Content-Type': 'application/json'},
+                method='POST'
+            )
+            with urllib.request.urlopen(req, timeout=self.timeout) as response:
+                return json.loads(response.read().decode('utf-8'))
+        except urllib.error.HTTPError as e:
+            try:
+                error_data = json.loads(e.read().decode('utf-8'))
+            except (ValueError, UnicodeDecodeError):
+                error_data = {}
+            detail = error_data.get('detail', error_data.get('message', str(e)))
+            raise Exception(f"Server error: {detail}")
+        except Exception as e:
+            raise Exception(f"Failed to convert ATS: {e}")
 
     def ats_info(self, ats_source: str) -> Dict:
         """Get ATS file info (version, metadata) from server"""
@@ -864,6 +892,30 @@ class Commands:
             print(f"Error: {e}", file=sys.stderr)
             return 1
     
+    def cmd_ats_convert(self, args):
+        """Convert a legacy ATS file and write only the converted ATS to stdout."""
+        ats_file = Path(args.file)
+
+        if not ats_file.exists():
+            print(f"Error: File not found: {ats_file}", file=sys.stderr)
+            return 1
+
+        try:
+            with open(ats_file, 'r', encoding='utf-8') as f:
+                source = f.read()
+            result = self.client.convert_ats(source)
+        except Exception as e:
+            print(f"Error: {e}", file=sys.stderr)
+            return 1
+
+        data = result.get('data', result)
+        converted = data.get('source') if isinstance(data, dict) else None
+        if not isinstance(converted, str):
+            print("Error: Server response did not include converted ATS source", file=sys.stderr)
+            return 1
+        sys.stdout.write(converted)
+        return 0
+
     def cmd_ats_info(self, args):
         """Get ATS file info (profile, metadata) from server"""
         ats_file = Path(args.file)
@@ -1114,6 +1166,10 @@ Examples:
     info_parser = ats_subparsers.add_parser('info', help='Get ATS file info (profile, metadata)')
     info_parser.add_argument('file', help='ATS file to analyze')
     
+    # ats convert
+    convert_parser = ats_subparsers.add_parser('convert', help='Convert legacy ATS to Python 3 profile')
+    convert_parser.add_argument('file', help='Legacy ATS file to convert')
+
     # ats build-te
     build_te_parser = ats_subparsers.add_parser('build-te', help='Build Test Executable from ATS file')
     build_te_parser.add_argument('file', help='ATS file to build')
@@ -1189,6 +1245,8 @@ Examples:
                 return commands.cmd_ats_run(args)
             elif args.ats_command == 'info':
                 return commands.cmd_ats_info(args)
+            elif args.ats_command == 'convert':
+                return commands.cmd_ats_convert(args)
             elif args.ats_command == 'build-te':
                 return commands.cmd_ats_build_te(args)
             else:
