@@ -2,15 +2,22 @@
 """Built-in sample codecs bundled with every Python 3 Test Executable.
 
 The legacy ``plugins/codecs/Samples.py`` module registered these codecs when
-it was imported.  The Python 3 TE bundles this module so the same ATS templates
-work without requiring a repository-level plugin path.
+it was imported. The Python 3 TE bundles this module in ``plugins/codecs`` so
+the same ATS templates work without requiring a repository-level plugin path.
 """
 
 import base64
 import json
 import pickle
 
-import CodecManager
+try:
+    # Generated TEs provide CodecManager beside the entry point.
+    import CodecManager
+except ModuleNotFoundError as exc:
+    if exc.name != "CodecManager":
+        raise
+    # Installed agents can reuse the same plugin package.
+    from te_profiles.python3 import CodecManager
 
 
 class PickleCodec(CodecManager.Codec):

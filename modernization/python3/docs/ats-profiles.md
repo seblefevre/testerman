@@ -7,18 +7,24 @@ An **ATS profile** describes how an ATS source is written and which runtime it u
 ## Directory Structure
 
 ```
-te_profiles/
-├── profiles.yaml           # ATS profile metadata and implementation versions
-├── profile.py              # ATSProfileManager and generic TEGenerator helpers
-├── errors.py               # Shared profile errors
-├── python3/                # Python 3 profile implementation, version 1.0.0
-│   ├── generator.py        # Active Python 3 TE generator
-│   ├── template.jinja2     # TE generation template
-│   ├── TestermanTTCN3.py   # Python 3 TTCN-3 runtime
-│   └── ...                 # Bundled runtime modules
-├── legacy/                 # Legacy ATS identification, version 1.0.0
-│   └── generator.py        # Detection only; TE generation is not implemented
-└── __init__.py
+python3/
+├── te_profiles/
+│   ├── profiles.yaml       # ATS profile metadata and implementation versions
+│   ├── profile.py          # ATSProfileManager and generic TEGenerator helpers
+│   ├── errors.py           # Shared profile errors
+│   ├── python3/            # Python 3 profile implementation, version 1.0.0
+│   │   ├── generator.py    # Active Python 3 TE generator
+│   │   ├── template.jinja2 # TE generation template
+│   │   ├── TestermanTTCN3.py
+│   │   └── ...             # Bundled runtime modules
+│   ├── legacy/             # Legacy ATS identification, version 1.0.0
+│   │   └── generator.py    # Detection only; TE generation is not implemented
+│   └── __init__.py
+└── plugins/                # Shared Python 3 plugins for TEs and agents
+    ├── codecs/
+    │   ├── __init__.py
+    │   └── BuiltinCodecs.py # pickle, base64, and json codecs
+    └── __init__.py
 ```
 
 Each profile implementation has its own version. The server version is independent of profile versions.
@@ -92,13 +98,17 @@ The server uses `te_profiles/python3/generator.py` directly; it does not use the
 job-xxxx/
 ├── source.ats              # Original ATS source
 ├── te/
-│   └── __main__.py        # Generated entry point (source artifact)
+│   ├── __main__.py        # Generated entry point (source artifact)
+│   ├── ...                # Runtime modules
+│   └── plugins/           # Shared Python 3 plugin tree
+│       └── codecs/
+│           └── BuiltinCodecs.py
 └── test.egg               # Executable TE returned as te_file
 ```
 
-The Python 3 egg bundles the generated entry point and the runtime modules required by the template, including `TestermanTTCN3.py`, `TestermanTCI.py`, `TestermanSA.py`, `TestermanPA.py`, `TestermanCD.py`, `CodecManager.py`, and `BuiltinCodecs.py`. The generator returns this egg as `te_file`; the generated `te/__main__.py` is a source artifact, not the executable TE returned in job metadata.
+The Python 3 egg bundles the generated entry point, the runtime modules required by the template (`TestermanTTCN3.py`, `TestermanTCI.py`, `TestermanSA.py`, `TestermanPA.py`, `TestermanCD.py`, and `CodecManager.py`), and the complete `plugins` tree. The generator returns this egg as `te_file`; the generated `te/__main__.py` is a source artifact, not the executable TE returned in job metadata.
 
-`BuiltinCodecs.py` registers the sample `pickle`, `base64`, and `json` codecs used by `core_features.ats`. Text base64 values round-trip as text, while binary values remain `bytes`. Additional codec plugins can still be loaded with the TE's `--codec-paths` option; the bundled module uses a distinct name to avoid collisions with an external `Samples.py` plugin.
+`plugins/codecs/BuiltinCodecs.py` registers the sample `pickle`, `base64`, and `json` codecs used by `core_features.ats`. Text base64 values round-trip as text, while binary values remain `bytes`. Additional codec plugins can still be loaded with the TE's `--codec-paths` option; the bundled module uses a package-qualified name to avoid collisions with an external `Samples.py` plugin.
 
 ## Server and CLI Integration
 

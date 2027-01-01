@@ -57,7 +57,7 @@ testerman-tci = "TestermanTTCN3:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["core*", "te_profiles*"]
+include = ["core*", "te_profiles*", "plugins*"]
 
 [tool.setuptools.package-data]
 "te_profiles" = ["profiles.yaml"]

@@ -18,7 +18,7 @@ ats_profiles:
       - "TestermanPA.py"
       - "TestermanCD.py"
       - "CodecManager.py"
-      - "BuiltinCodecs.py"
+    # The shared ../plugins tree is copied into te/plugins and the egg.
     
     # Template for TE generation
     template: "template.jinja2"

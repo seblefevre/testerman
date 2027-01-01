@@ -14,20 +14,29 @@ from te_profiles.python3.generator import TEGenerator
 
 PROFILES_ROOT = Path(__file__).parents[2] / "te_profiles"
 RUNTIME_ROOT = PROFILES_ROOT / "python3"
+PLUGIN_ROOT = PROFILES_ROOT.parent / "plugins"
+BUILTIN_CODECS_PATH = PLUGIN_ROOT / "codecs" / "BuiltinCodecs.py"
 
 
 def load_runtime_module(name):
-    """Load one TE runtime module with its sibling modules on sys.path."""
+    """Load a TE runtime or bundled plugin module with its dependencies."""
     import sys
 
     sys.path.insert(0, str(RUNTIME_ROOT))
+    sys.path.insert(0, str(PROFILES_ROOT.parent))
     try:
-        spec = importlib.util.spec_from_file_location(name, RUNTIME_ROOT / f"{name}.py")
+        module_path = (
+            BUILTIN_CODECS_PATH
+            if name == "plugins.codecs.BuiltinCodecs"
+            else RUNTIME_ROOT / f"{name}.py"
+        )
+        spec = importlib.util.spec_from_file_location(name, module_path)
         module = importlib.util.module_from_spec(spec)
         sys.modules[name] = module
         spec.loader.exec_module(module)
         return module
     finally:
+        sys.path.pop(0)
         sys.path.pop(0)
 
 
@@ -36,7 +45,7 @@ def codec_manager():
     """Return an isolated codec manager with the bundled codecs registered."""
     manager_module = load_runtime_module("CodecManager")
     manager_module.TheInstance = manager_module.CodecManager()
-    load_runtime_module("BuiltinCodecs")
+    load_runtime_module("plugins.codecs.BuiltinCodecs")
     return manager_module
 
 
@@ -104,11 +113,17 @@ def test_generated_egg_contains_builtin_codecs(tmp_path):
         "job-codecs", source.read_text(encoding="utf-8"), str(source)
     )
 
+    te_dir = Path(result["te_file"]).parent / "te"
+    assert (te_dir / "plugins" / "codecs" / "BuiltinCodecs.py").is_file()
     with zipfile.ZipFile(result["te_file"]) as egg:
-        assert "BuiltinCodecs.py" in egg.namelist()
-        assert "Samples.py" not in egg.namelist()
-        bundled = egg.read("BuiltinCodecs.py")
-    assert bundled == (RUNTIME_ROOT / "BuiltinCodecs.py").read_bytes()
+        names = egg.namelist()
+        assert "plugins/__init__.py" in names
+        assert "plugins/codecs/__init__.py" in names
+        assert "plugins/codecs/BuiltinCodecs.py" in names
+        assert "BuiltinCodecs.py" not in names
+        assert "Samples.py" not in names
+        bundled = egg.read("plugins/codecs/BuiltinCodecs.py")
+    assert bundled == BUILTIN_CODECS_PATH.read_bytes()
 
 
 def test_core_features_sample_passes_with_bundled_codecs(tmp_path):
@@ -119,20 +134,22 @@ def test_core_features_sample_passes_with_bundled_codecs(tmp_path):
         "job-core-features", source.read_text(encoding="utf-8"), str(ats_file)
     )
 
-    process = subprocess.run(
-        [sys.executable, result["te_file"], "--log-filename", "-"],
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
+    te_dir = Path(result["te_file"]).parent / "te"
+    for executable in (result["te_file"], te_dir / "__main__.py"):
+        process = subprocess.run(
+            [sys.executable, str(executable), "--log-filename", "-"],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
 
-    assert process.returncode == 0, process.stderr
-    events = [json.loads(line) for line in process.stdout.splitlines()]
-    stopped = [event for event in events if event.get("event") == "testcase-stopped"]
-    assert len(stopped) == 41
-    assert all(event["verdict"] == "pass" for event in stopped)
-    assert events[-1]["event"] == "ats-stopped"
-    assert events[-1]["result"] == "0"
+        assert process.returncode == 0, process.stderr
+        events = [json.loads(line) for line in process.stdout.splitlines()]
+        stopped = [event for event in events if event.get("event") == "testcase-stopped"]
+        assert len(stopped) == 41
+        assert all(event["verdict"] == "pass" for event in stopped)
+        assert events[-1]["event"] == "ats-stopped"
+        assert events[-1]["result"] == "0"
 
 
 def test_external_samples_plugin_still_loads(tmp_path):

@@ -18,6 +18,10 @@ te_profiles/
 └── __init__.py
 ```
 
+The sibling `plugins/` directory contains the shared Python 3 codec plugins
+(and later probe plugins). The generator copies this complete tree into each
+TE as `te/plugins` and includes it in the egg.
+
 ## Profile Selection
 
 The server selects an ATS profile in this order:
@@ -84,11 +88,12 @@ job-xxxx/
 ├── te/
 │   ├── __main__.py        # Generated Test Executable
 │   ├── TestermanTCI.py    # JSON Lines TCI logger
-│   └── ...                # Other required runtime modules
+│   ├── ...                # Other required runtime modules
+│   └── plugins/           # Shared Python 3 plugin tree
 └── test.egg               # Self-contained Python egg
 ```
 
-The Python 3 egg bundles the generated entry point and the runtime modules required by the template, including `TestermanTTCN3.py`, `TestermanTCI.py`, `TestermanSA.py`, `TestermanPA.py`, `TestermanCD.py`, `CodecManager.py`, and `BuiltinCodecs.py`. The same modules are copied beside `__main__.py`, so direct execution and egg execution use the same logger. `BuiltinCodecs.py` provides the sample `pickle`, `base64`, and `json` codecs; external codec plugins remain available through `--codec-paths`.
+The Python 3 egg bundles the generated entry point, the runtime modules required by the template, and the complete `plugins` tree. The same files are copied beside `__main__.py`, so direct execution and egg execution use the same logger and codecs. `plugins/codecs/BuiltinCodecs.py` provides the sample `pickle`, `base64`, and `json` codecs; external codec plugins remain available through `--codec-paths`.
 
 ## TCI JSON log format
 

@@ -172,6 +172,9 @@ def test_generic_builder_copies_runtime_modules(tmp_path):
     assert Path(te_file).is_file()
     for module in TEGenerator._runtime_modules():
         assert (output_dir / module).is_file()
+    assert (output_dir / "plugins" / "__init__.py").is_file()
+    assert (output_dir / "plugins" / "codecs" / "__init__.py").is_file()
+    assert (output_dir / "plugins" / "codecs" / "BuiltinCodecs.py").is_file()
 
 
 def test_generator_requires_tci_module(tmp_path):

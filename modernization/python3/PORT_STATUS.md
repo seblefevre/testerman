@@ -22,7 +22,8 @@ Current state:
 - ats info (metadata extraction, no job or TE created)
 - way to watch a job (tracking its state changes), via streaming (ws support in the "REST API")
 - logs collection (Il interface renamed into TE-LOG interface) and streaming/watching
-- bundled sample codecs (pickle, base64, json), including nested codec templates;
+- shared Python 3 plugin tree (`plugins/codecs`) bundled into generated TEs;
+  sample codecs (pickle, base64, json), including nested codec templates;
   the core_features sample passes
 
 Major things to do:

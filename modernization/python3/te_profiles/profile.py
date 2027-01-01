@@ -258,7 +258,7 @@ class TEGenerator:
                 os.chmod(te_path, 0o755)
 
                 if ats_profile == 'python3':
-                    Python3TEGenerator(str(self.te_profiles_root))._copy_runtime_modules(
+                    Python3TEGenerator(str(self.te_profiles_root))._copy_te_files(
                         output_dir
                     )
                 

@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
 import logging
 import time
@@ -80,8 +81,12 @@ class TEGenerator:
         @type  te_profiles_root: str
         @param te_profiles_root: root directory of te_profiles
         """
-        self.te_profiles_root = te_profiles_root
-        self.profile_dir = os.path.join(te_profiles_root, 'python3')
+        self.te_profiles_root = os.path.abspath(te_profiles_root)
+        self.profile_dir = os.path.join(self.te_profiles_root, 'python3')
+        # Plugins live beside te_profiles in the Python 3 project/package.
+        self.plugins_dir = os.path.join(
+            os.path.dirname(self.te_profiles_root), 'plugins'
+        )
         
         # Validate python3 directory structure
         self._validate_structure()
@@ -97,6 +102,10 @@ class TEGenerator:
         for req_file in required_files:
             if not os.path.exists(req_file):
                 raise FileNotFoundError(f"Python 3 generator: required file not found: {req_file}")
+        if not os.path.isdir(self.plugins_dir):
+            raise FileNotFoundError(
+                f"Python 3 generator: required plugin directory not found: {self.plugins_dir}"
+            )
         
         logger.debug(f"Python 3 generator validated: {self.profile_dir}")
     
@@ -276,6 +285,27 @@ class TEGenerator:
                 with open(destination, 'wb') as destination_stream:
                     destination_stream.write(contents)
 
+    def _copy_plugins(self, te_dir: str) -> None:
+        """Copy the shared plugin tree into the generated TE."""
+        if not os.path.isdir(self.plugins_dir):
+            raise FileNotFoundError(
+                f"Python 3 generator: required plugin directory not found: {self.plugins_dir}"
+            )
+        destination = os.path.join(te_dir, 'plugins')
+        if os.path.abspath(self.plugins_dir) == os.path.abspath(destination):
+            return
+        shutil.copytree(
+            self.plugins_dir,
+            destination,
+            ignore=shutil.ignore_patterns('__pycache__', '*.pyc', '*.pyo'),
+            dirs_exist_ok=True,
+        )
+
+    def _copy_te_files(self, te_dir: str) -> None:
+        """Copy runtime modules and bundled plugins for either TE format."""
+        self._copy_runtime_modules(te_dir)
+        self._copy_plugins(te_dir)
+
     @staticmethod
     def _runtime_modules() -> list:
         """Return the runtime modules required by every generated TE."""
@@ -286,7 +316,6 @@ class TEGenerator:
             'TestermanPA.py',
             'TestermanCD.py',
             'CodecManager.py',
-            'BuiltinCodecs.py',
         ]
 
     def _create_egg_package(self, te_dir: str, egg_path: str) -> None:
@@ -301,6 +330,7 @@ class TEGenerator:
         - ``TestermanPA.py``   – TRI platform adapter (timers)
         - ``TestermanCD.py``   – codec dispatcher
         - ``CodecManager.py``  – codec manager
+        - ``plugins/``         – shared codec and future probe plugins
 
         When run with ``python test.egg``, Python adds the zip to sys.path
         so all bundled modules resolve to the self-contained copies.
@@ -310,7 +340,7 @@ class TEGenerator:
         @type  egg_path: str
         @param egg_path: path where egg file should be created
         """
-        self._copy_runtime_modules(te_dir)
+        self._copy_te_files(te_dir)
 
         try:
             with zipfile.ZipFile(egg_path, 'w', zipfile.ZIP_DEFLATED) as egg:
