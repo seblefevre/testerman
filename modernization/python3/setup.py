@@ -14,7 +14,11 @@ setup(
     packages=find_packages(include=[
         "core", "core.*", "te_profiles", "te_profiles.*", "plugins", "plugins.*"
     ]),
-    package_data={"te_profiles": ["profiles.yaml"], "te_profiles.python3": ["template.jinja2"]},
+    package_data={
+        "te_profiles": ["profiles.yaml"],
+        "te_profiles.python3": ["template.jinja2"],
+        "plugins.codecs.ber": ["asn/*.asn"],
+    },
     python_requires=">=3.10",
     install_requires=["jinja2>=3.0", "PyYAML>=6.0"],
     extras_require={

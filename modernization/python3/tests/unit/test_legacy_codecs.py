@@ -46,11 +46,14 @@ def codecs():
     for name in (
         "Gzip",
         "Http",
+        "MapCodec",
         "Rtsp",
         "Sdp",
         "Sip",
         "SipBasic",
         "SmsTpdu",
+        "SnmpCodecs",
+        "TcapCodec",
         "Telephony",
         "XerLite",
     ):

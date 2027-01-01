@@ -62,6 +62,7 @@ include = ["core*", "te_profiles*", "plugins*"]
 [tool.setuptools.package-data]
 "te_profiles" = ["profiles.yaml"]
 "te_profiles.python3" = ["template.jinja2"]
+"plugins.codecs.ber" = ["asn/*.asn"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

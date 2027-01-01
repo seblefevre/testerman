@@ -38,6 +38,14 @@ Migrated codecs (Python 3, registered in generated TEs):
 - `tbcd`, `packed.7bit`, `gsm.AddressString` (`Telephony.py`)
 - `xer.lite`, `xer.noprolog`, `xer.iso`, `xer.canonical` (`XerLite.py`)
 - GSM 03.38 alphabet conversion helpers (`gsm0338.py`)
+- BER runtime and generated ASN.1 declarations (`plugins/codecs/ber`)
+- ASN.1 source definitions copied unchanged to `plugins/codecs/ber/asn`
+- `map.RoutingInfoForSM-Arg`, `map.RoutingInfoForSM-Res`,
+  `map.MT-ForwardSM-Arg`, `map.MT-ForwardSM-Res`,
+  `map.MO-ForwardSM-Arg`, `map.MO-ForwardSM-Res`, `map.MAP-DialoguePDU`
+  (`MapCodec.py`)
+- `snmp.v1`, `snmp.v2c` (`SnmpCodecs.py`)
+- `tcap`, `tcap.DialoguePDU` (`TcapCodec.py`)
 
 Deferred codecs and reasons:
 
@@ -46,9 +54,9 @@ Deferred codecs and reasons:
   implementation is needed before porting them.
 - `sua`: legacy `xdrlib` is unavailable on Python 3.14; its XDR packing needs
   a Python 3 replacement or a separate compatibility implementation.
-- `map.*`, `snmp.v1`, `snmp.v2c`, `tcap`, `tcap.DialoguePDU`: these depend on
-  the legacy BER/ASN.1 compiler and generated modules, which have not been
-  ported yet.
+- The legacy ASN.1 compiler (`compiler.py`, `py_output.py`, bundled PLY) is not
+  needed to use the ported generated declarations, but remains a separate
+  optional migration if new ASN.1 modules must be generated.
 
 Major things to do:
 
