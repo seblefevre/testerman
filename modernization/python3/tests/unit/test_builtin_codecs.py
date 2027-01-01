@@ -25,11 +25,10 @@ def load_runtime_module(name):
     sys.path.insert(0, str(RUNTIME_ROOT))
     sys.path.insert(0, str(PROFILES_ROOT.parent))
     try:
-        module_path = (
-            BUILTIN_CODECS_PATH
-            if name == "plugins.codecs.BuiltinCodecs"
-            else RUNTIME_ROOT / f"{name}.py"
-        )
+        if name.startswith("plugins.codecs."):
+            module_path = PLUGIN_ROOT.joinpath(*name.split(".")[1:]).with_suffix(".py")
+        else:
+            module_path = RUNTIME_ROOT / f"{name}.py"
         spec = importlib.util.spec_from_file_location(name, module_path)
         module = importlib.util.module_from_spec(spec)
         sys.modules[name] = module
@@ -42,10 +41,22 @@ def load_runtime_module(name):
 
 @pytest.fixture
 def codec_manager():
-    """Return an isolated codec manager with the bundled codecs registered."""
+    """Return an isolated codec manager with all bundled codecs registered."""
     manager_module = load_runtime_module("CodecManager")
     manager_module.TheInstance = manager_module.CodecManager()
-    load_runtime_module("plugins.codecs.BuiltinCodecs")
+    for module_name in (
+        "BuiltinCodecs",
+        "Gzip",
+        "Http",
+        "Rtsp",
+        "Sdp",
+        "Sip",
+        "SipBasic",
+        "SmsTpdu",
+        "Telephony",
+        "XerLite",
+    ):
+        load_runtime_module(f"plugins.codecs.{module_name}")
     return manager_module
 
 

@@ -24,10 +24,21 @@ import CodecManager
 import TestermanTCI
 from CodecManager import CodecNotFoundException
 
-# Importing the bundled sample codecs registers pickle, base64 and json with
-# the same manager used by external codec plugins. The plugin tree is bundled
-# beside this module in both directory and egg execution.
-from plugins.codecs import BuiltinCodecs  # noqa: F401
+# Importing the bundled codecs registers them with the same manager used by
+# external codec plugins. The complete plugin tree is bundled beside this
+# module in both directory and egg execution.
+from plugins.codecs import (  # noqa: F401
+	BuiltinCodecs,
+	Gzip,
+	Http,
+	Rtsp,
+	Sdp,
+	Sip,
+	SipBasic,
+	SmsTpdu,
+	Telephony,
+	XerLite,
+)
 
 CodecManager.instance().setLogCallback(lambda x: TestermanTCI.logInternal("CD: %s" % x))
 

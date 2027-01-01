@@ -26,9 +26,33 @@ Current state:
   sample codecs (pickle, base64, json), including nested codec templates;
   the core_features sample passes
 
+Migrated codecs (Python 3, registered in generated TEs):
+
+- `pickle`, `base64`, `json` (`BuiltinCodecs.py`)
+- `gzip` (`Gzip.py`)
+- `http.request`, `http.response` (`Http.py`, including incremental decoding)
+- `rtsp.request`, `rtsp.response` (`Rtsp.py`)
+- `sdp` (`Sdp.py`)
+- `sip`, `sip.basic` (`Sip.py`, `SipBasic.py`)
+- `sms.tpdu.SMS-DELIVER` (`SmsTpdu.py`)
+- `tbcd`, `packed.7bit`, `gsm.AddressString` (`Telephony.py`)
+- `xer.lite`, `xer.noprolog`, `xer.iso`, `xer.canonical` (`XerLite.py`)
+- GSM 03.38 alphabet conversion helpers (`gsm0338.py`)
+
+Deferred codecs and reasons:
+
+- `xml`, SOAP security/signature: legacy `libxml2` and `M2Crypto` dependencies
+  are not available in the Python 3 environment; a replacement XML/crypto
+  implementation is needed before porting them.
+- `sua`: legacy `xdrlib` is unavailable on Python 3.14; its XDR packing needs
+  a Python 3 replacement or a separate compatibility implementation.
+- `map.*`, `snmp.v1`, `snmp.v2c`, `tcap`, `tcap.DialoguePDU`: these depend on
+  the legacy BER/ASN.1 compiler and generated modules, which have not been
+  ported yet.
+
 Major things to do:
 
-- remaining legacy protocol codecs (HTTP, RTSP, XML, SIP, MAP, etc.)
+- finish the deferred codec families above
 - probe support (local and remote, so testerman agent)
 - new rich client (web based this time, implementing this "REST API" and ws exclusively)
 
