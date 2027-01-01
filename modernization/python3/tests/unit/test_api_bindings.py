@@ -2,7 +2,7 @@
 
 from fastapi.testclient import TestClient
 
-from services.testerman_events import Event, EventSubscription, EventType
+from services.testerman_events import Event, EventSubscription, EventType, router
 from services.testerman_run_api import app
 
 
@@ -13,10 +13,13 @@ def test_testerman_run_uses_its_context_root():
     assert client.get("/api/v1/health").status_code == 404
 
 
-def test_testerman_events_websocket_is_outside_management_root():
+def test_testerman_events_websocket_uses_its_context_root():
     client = TestClient(app)
 
-    with client.websocket_connect("/ws?client_id=binding-test&history=0") as websocket:
+    assert [route.path for route in router.routes] == ["/testerman/events/v1"]
+    with client.websocket_connect(
+        "/testerman/events/v1?client_id=binding-test&history=0"
+    ) as websocket:
         websocket.send_text('{"action":"subscribe","filters":{}}')
         assert websocket.receive_json()["type"] == "subscribed"
 

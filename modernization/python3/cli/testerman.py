@@ -501,7 +501,7 @@ class WebSocketClient:
         scheme = {'http': 'ws', 'https': 'wss'}.get(parsed.scheme, parsed.scheme)
         if scheme not in ('ws', 'wss'):
             raise ValueError(f"Unsupported server URL: {server_url}")
-        path = parsed.path.rstrip('/') + '/ws'
+        path = parsed.path.rstrip('/') + '/testerman/events/v1'
         query = urlencode({
             'client_id': client_id,
             'job_ids': job_id,

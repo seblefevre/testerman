@@ -332,7 +332,7 @@ async def handle_websocket_connection(
 router = APIRouter()
 
 
-@router.websocket("/ws")
+@router.websocket("/testerman/events/v1")
 async def websocket_endpoint(
     websocket: WebSocket,
     client_id: str = Query(..., description="Unique client identifier"),

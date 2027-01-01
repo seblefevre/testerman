@@ -15,7 +15,7 @@ or WebSocket/JSON. The same web-server listener can host several bindings.
 | Logical ID | API | Participants and purpose | Initial binding | Context root / endpoint |
 | --- | --- | --- | --- | --- |
 | `TESTERMAN-RUN` | Testerman Management API | Testerman client ↔ TS: job and ATS management, repository/files, counters, server configuration, and agent/probe management | REST/JSON | `/testerman/run/v1` |
-| `TESTERMAN-EVENTS` | Testerman Client Events API | TS → Testerman client: subscribed job, test, log, agent, and probe events | WebSocket/JSON | No REST context root; current endpoint `/ws` |
+| `TESTERMAN-EVENTS` | Testerman Client Events API | TS → Testerman client: subscribed job, test, log, agent, and probe events | WebSocket/JSON | `/testerman/events/v1` |
 | `TE-LOG` | TE Log Ingestion API | Test Executable (TE) → TS Test Logger: ingestion of execution logs and events | WebSocket/JSON | `/te/log/v1?job_id=<job-id>` |
 
 `TESTERMAN-RUN` replaces the legacy `Ws` management interface. It is not a
@@ -71,7 +71,7 @@ specified in this initial document.
 
 Historical event queries remain a management read operation at
 `/testerman/run/v1/events`. They are distinct from the live WebSocket binding
-at `/ws`.
+at `/testerman/events/v1`.
 
 ## Implementation map
 

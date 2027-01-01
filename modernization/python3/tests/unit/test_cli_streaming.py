@@ -72,6 +72,9 @@ def test_events_url_separates_log_and_job_streams():
         "http://localhost:8080", "job-1", WebSocketClient.JOB_AND_LOG_EVENT_TYPES
     )
 
+    assert urlparse(log_url).path == "/testerman/events/v1"
+    assert urlparse(job_url).path == "/testerman/events/v1"
+    assert urlparse(combined_url).path == "/testerman/events/v1"
     log_types = parse_qs(urlparse(log_url).query)["event_types"][0].split(",")
     job_types = parse_qs(urlparse(job_url).query)["event_types"][0].split(",")
     combined_types = parse_qs(urlparse(combined_url).query)["event_types"][0].split(",")
