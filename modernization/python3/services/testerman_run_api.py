@@ -153,12 +153,11 @@ class ApiResponse(BaseModel):
 
 
 class VersionInfo(BaseModel):
-    """Version information"""
+    """Server and logical interface versions."""
     server_version: str = Field(..., description="Server implementation version (A.B.C)")
-    rest_api_version: str = Field(..., description="REST API version (A.B)")
-    ws_version: str = Field(..., description="Ws/WebSocket API version (A.B)")
-    xc_version: str = Field(..., description="Xc/Control API version (A.B)")
-    grpc_version: str = Field(..., description="gRPC agent protocol version (A.B)")
+    testerman_run_api_version: str = Field(..., description="TESTERMAN-RUN API version (A.B)")
+    testerman_events_api_version: str = Field(..., description="TESTERMAN-EVENTS API version (A.B)")
+    te_log_api_version: str = Field(..., description="TE-LOG API version (A.B)")
 
 
 class SessionVariable(BaseModel):
@@ -221,13 +220,12 @@ class CounterValue(BaseModel):
 # ============================================================================
 
 def get_version_info() -> VersionInfo:
-    """Get all version information"""
+    """Get server and logical interface version information."""
     return VersionInfo(
         server_version=Versions.getServerVersion(),
-        rest_api_version=Versions.getRestApiVersion(),
-        ws_version=Versions.getWsVersion(),
-        xc_version=Versions.getXcVersion(),
-        grpc_version=Versions.getGrpcApiVersion()
+        testerman_run_api_version=Versions.getTestermanRunApiVersion(),
+        testerman_events_api_version=Versions.getTestermanEventsApiVersion(),
+        te_log_api_version=Versions.getTeLogApiVersion(),
     )
 
 
@@ -321,10 +319,9 @@ async def get_version() -> VersionInfo:
     
     Returns versions for:
     - Server implementation
-    - REST API
-    - WebSocket/Ws API
-    - Xc control API
-    - gRPC agent protocol
+    - TESTERMAN-RUN management API
+    - TESTERMAN-EVENTS client event API
+    - TE-LOG ingestion API
     """
     return get_version_info()
 
@@ -345,7 +342,7 @@ async def get_status() -> ApiResponse:
         status=200,
         data={
             "version": Versions.getServerVersion(),
-            "api_version": Versions.getRestApiVersion(),
+            "testerman_run_api_version": Versions.getTestermanRunApiVersion(),
             "timestamp": datetime.now().timestamp(),
             "uptime_seconds": Tools.formatTimestamp(datetime.now().timestamp()),
             "configuration": {

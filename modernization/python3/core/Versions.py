@@ -15,74 +15,33 @@
 ##
 
 """
-Testerman server and protocol version information - Python 3 port.
+Testerman server and logical interface version information.
 """
 
-#: Main TS implementation version
+#: Main Testerman Server implementation version
 TESTERMAN_SERVER_VERSION = '3.0.0'
 
-#: Main TACS implementation version
-TESTERMAN_AGENT_CONTROLLER_VERSION = '1.4.0-py3.0'
-
-#: API versions: major.minor
-#: major += 1 if not backward compatible,
-#: minor += 1 if feature-enriched, backward compatible
-XC_VERSION = '1.1'
-IA_VERSION = '1.1'
-IL_VERSION = '1.0'
-XA_VERSION = '1.1'
-
-# Modern API versions for Python 3
-REST_API_VERSION = '1.0'
-GRPC_API_VERSION = '1.0'
-WEBSOCKET_API_VERSION = '1.0'
+#: Logical API versions. Each interface has its own independent version.
+TESTERMAN_RUN_API_VERSION = '1.0'
+TESTERMAN_EVENTS_API_VERSION = '1.0'
+TE_LOG_API_VERSION = '1.0'
 
 
 def getServerVersion() -> str:
-    """Returns the Testerman Server version."""
+    """Returns the Testerman Server implementation version."""
     return TESTERMAN_SERVER_VERSION
 
 
-def getXcVersion() -> str:
-    """Returns the Xc (event) interface API version."""
-    return XC_VERSION
+def getTestermanRunApiVersion() -> str:
+    """Returns the TESTERMAN-RUN management API version."""
+    return TESTERMAN_RUN_API_VERSION
 
 
-def getWsVersion() -> str:
-    """Returns the WebServices (Ws) interface API version."""
-    # Lazy import to avoid circular dependencies
-    try:
-        import WebServices
-        return WebServices.WS_VERSION
-    except (ImportError, AttributeError):
-        return '1.8'
+def getTestermanEventsApiVersion() -> str:
+    """Returns the TESTERMAN-EVENTS client event API version."""
+    return TESTERMAN_EVENTS_API_VERSION
 
 
-def getAgentControllerVersion() -> str:
-    """Returns the Agent Controller (TACS) version."""
-    return TESTERMAN_AGENT_CONTROLLER_VERSION
-
-
-def getIlVersion() -> str:
-    """Returns the IL (Test Logger) interface API version."""
-    return IL_VERSION
-
-
-def getXaVersion() -> str:
-    """Returns the Xa (Agent) interface API version."""
-    return XA_VERSION
-
-
-def getRestApiVersion() -> str:
-    """Returns the REST API version (Python 3+)."""
-    return REST_API_VERSION
-
-
-def getGrpcApiVersion() -> str:
-    """Returns the gRPC API version (Python 3+)."""
-    return GRPC_API_VERSION
-
-
-def getWebSocketApiVersion() -> str:
-    """Returns the WebSocket API version (Python 3+)."""
-    return WEBSOCKET_API_VERSION
+def getTeLogApiVersion() -> str:
+    """Returns the TE-LOG ingestion API version."""
+    return TE_LOG_API_VERSION

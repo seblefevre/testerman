@@ -13,6 +13,18 @@ def test_testerman_run_uses_its_context_root():
     assert client.get("/api/v1/health").status_code == 404
 
 
+def test_version_endpoint_reports_current_logical_interfaces():
+    response = TestClient(app).get("/testerman/run/v1/version")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "server_version": "3.0.0",
+        "testerman_run_api_version": "1.0",
+        "testerman_events_api_version": "1.0",
+        "te_log_api_version": "1.0",
+    }
+
+
 def test_testerman_events_websocket_uses_its_context_root():
     client = TestClient(app)
 

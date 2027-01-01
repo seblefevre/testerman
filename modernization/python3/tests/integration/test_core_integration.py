@@ -151,14 +151,9 @@ class TestCoreIntegration:
         """All version functions should return non-empty strings."""
         version_getters = [
             Versions.getServerVersion,
-            Versions.getAgentControllerVersion,
-            Versions.getXcVersion,
-            Versions.getWsVersion,
-            Versions.getIlVersion,
-            Versions.getXaVersion,
-            Versions.getRestApiVersion,
-            Versions.getGrpcApiVersion,
-            Versions.getWebSocketApiVersion,
+            Versions.getTestermanRunApiVersion,
+            Versions.getTestermanEventsApiVersion,
+            Versions.getTeLogApiVersion,
         ]
         
         for getter in version_getters:
