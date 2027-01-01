@@ -30,7 +30,6 @@ from services.testerman_events import (
 )
 from services.te_log_api import router as te_log_router
 from services.job_logs import execution_log_path
-from services.middleware import RateLimitMiddleware
 from services.ats_converter import AtsConversionError, AtsConverter
 from core.JobMetadata import normalize_job_record
 
@@ -121,13 +120,6 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-)
-
-# Add rate limiting middleware (Phase 3b)
-app.add_middleware(
-    RateLimitMiddleware,
-    requests_per_second=100,
-    burst_capacity=200,
 )
 
 
@@ -249,7 +241,7 @@ def _serialize_datetimes(value: Any, field_name: str = None) -> Any:
             if item is not None
         ]
     if field_name and field_name.endswith("_at") and value is not None:
-        return Tools.formatIsoDatetime(value)
+        return Tools.formatTimestamp(Tools.parseIsoDatetime(value))
     return value
 
 

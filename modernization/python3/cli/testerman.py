@@ -110,7 +110,7 @@ class ConfigManager:
     
     def save(self):
         """Save configuration to file"""
-        self.config_dir.mkdir(parents=True, exist_ok=True)
+        self.config_file.parent.mkdir(parents=True, exist_ok=True)
         with open(self.config_file, 'w') as f:
             self.config.write(f)
     

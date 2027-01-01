@@ -178,7 +178,7 @@ class ConfigManager:
     def set_actual(self, key: str, value: Any) -> None:
         """
         Set the actual (computed) value for a persistent variable.
-        No type constraints; for internal use.
+        No type constraints; no transformation; for internal use.
         
         Args:
             key: Configuration key.

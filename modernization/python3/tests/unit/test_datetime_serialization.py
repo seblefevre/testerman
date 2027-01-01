@@ -13,21 +13,18 @@ from services.testerman_run_api import app, create_response
 from services.testerman_events import Event, EventType
 
 
-def test_iso_datetime_formatting_uses_utc_and_z():
-    assert Tools.formatIsoDatetime(0) == "1970-01-01T00:00:00Z"
-    assert Tools.formatIsoDatetime(123.45) == "1970-01-01T00:02:03.450000Z"
-    assert Tools.formatIsoDatetime(
-        datetime(2023, 1, 1, tzinfo=timezone.utc)
-    ) == "2023-01-01T00:00:00Z"
-    assert Tools.formatIsoDatetime("2023-01-01T02:00:00+02:00") == (
-        "2023-01-01T00:00:00Z"
-    )
-    assert Tools.formatIsoDatetime(None) is None
+def test_format_timestamp_uses_utc_and_z():
+    assert Tools.formatTimestamp(0.0) == "1970-01-01T00:00:00Z"
+    assert Tools.formatTimestamp(123.45) == "1970-01-01T00:02:03.450000Z"
 
 
 def test_parse_iso_datetime_returns_numeric_timestamp():
     assert Tools.parseIsoDatetime("1970-01-01T00:02:03.450000Z") == 123.45
     assert Tools.parseIsoDatetime(123.45) == 123.45
+    assert Tools.parseIsoDatetime(
+        datetime(2023, 1, 1, tzinfo=timezone.utc)
+    ) == 1672531200.0
+    assert Tools.parseIsoDatetime("2023-01-01T02:00:00+02:00") == 1672531200.0
 
 
 def test_rest_at_fields_are_iso_and_timestamp_fields_stay_numeric():
@@ -172,11 +169,14 @@ def test_rest_validation_errors_omit_null_values():
     assert response.json()["detail"][0]["loc"] == ["query", "path"]
 
 
-def test_status_timestamp_remains_numeric():
+def test_status_timestamp_is_numeric_and_uptime_is_iso_datetime():
     response = TestClient(app).get("/testerman/run/v1/status")
 
     assert response.status_code == 200
-    assert isinstance(response.json()["data"]["timestamp"], float)
+    data = response.json()["data"]
+    assert isinstance(data["timestamp"], float)
+    assert data["uptime_seconds"].endswith("Z")
+    datetime.fromisoformat(data["uptime_seconds"].replace("Z", "+00:00"))
 
 
 def test_file_info_uses_at_fields_and_upload_created_stays_boolean():

@@ -24,11 +24,10 @@ import glob
 import os
 import re
 import resource
-import time
 import traceback
 from datetime import datetime, timezone
 from io import StringIO
-from typing import Any, Optional
+from typing import Any
 
 
 def getBacktrace() -> str:
@@ -84,11 +83,11 @@ def _asDatetime(value: Any) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
-def formatIsoDatetime(value: Any) -> Optional[str]:
-    """Format a datetime or Unix timestamp as UTC ISO 8601 with a Z suffix."""
-    if value is None:
-        return None
-    return _asDatetime(value).isoformat().replace("+00:00", "Z")
+def formatTimestamp(timestamp: float) -> str:
+    """Format a Unix timestamp as UTC ISO 8601 with a Z suffix."""
+    return datetime.fromtimestamp(timestamp, tz=timezone.utc).isoformat().replace(
+        "+00:00", "Z"
+    )
 
 
 def parseIsoDatetime(value: Any) -> float:
@@ -96,22 +95,6 @@ def parseIsoDatetime(value: Any) -> float:
     if value is None:
         raise ValueError("A datetime value is required")
     return _asDatetime(value).timestamp()
-
-
-def formatTimestamp(timestamp: float) -> str:
-    """
-    Format a Unix timestamp to a readable string.
-    
-    Args:
-        timestamp: Unix epoch timestamp.
-        
-    Returns:
-        str: Formatted timestamp (YYYYMMdd HH:MM:SS.mmm).
-    """
-    return time.strftime(
-        "%Y%m%d %H:%M:%S",
-        time.localtime(timestamp)
-    ) + ".%3.3d" % int((timestamp * 1000) % 1000)
 
 
 def formatTable(
@@ -138,6 +121,8 @@ def formatTable(
         headers = []
     if rows is None:
         rows = []
+    if not headers:
+        return ""
     
     def formatRow(cols, widths):
         """Format a single row with padded columns."""

@@ -69,24 +69,27 @@ class TestFormatTimestamp:
     """Test Tools.formatTimestamp function."""
 
     def test_format_timestamp_basic(self):
-        """formatTimestamp should format a known timestamp."""
-        # Use a known epoch time: 2023-01-01 00:00:00 UTC
-        timestamp = 1672531200.000
+        """formatTimestamp should format a known timestamp in UTC."""
+        timestamp = 1672531200.0
         result = Tools.formatTimestamp(timestamp)
-        assert "20230101" in result
-        assert "00:00:00" in result
+        assert result == "2023-01-01T00:00:00Z"
 
-    def test_format_timestamp_includes_milliseconds(self):
-        """formatTimestamp should include milliseconds."""
+    def test_format_timestamp_includes_microseconds(self):
+        """formatTimestamp should preserve fractional seconds."""
         timestamp = 1672531200.123
         result = Tools.formatTimestamp(timestamp)
-        # Should have milliseconds appended
-        assert ".123" in result or ".12" in result or ".1" in result
+        assert result == "2023-01-01T00:00:00.123000Z"
 
     def test_format_timestamp_type(self):
         """formatTimestamp should return a string."""
         result = Tools.formatTimestamp(time.time())
         assert isinstance(result, str)
+        assert result.endswith("Z")
+
+    def test_format_timestamp_rejects_non_numeric_input(self):
+        """formatTimestamp should not accept datetime strings."""
+        with pytest.raises(TypeError):
+            Tools.formatTimestamp("2023-01-01T00:00:00Z")
 
 
 class TestFormatTable:

@@ -137,7 +137,6 @@ def setup_config() -> ConfigManager:
     # API configuration
     cm.register('testerman.api.version', '1.0', dynamic=False)
     cm.register('testerman.api.enable_cors', True, dynamic=True)
-    cm.register('testerman.api.rate_limit', 100, dynamic=True)  # requests/sec
     
     # Logging configuration
     cm.register('testerman.logging.level', 'INFO', dynamic=True)

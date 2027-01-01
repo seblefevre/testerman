@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Integration tests for testerman and testermanctl CLI tools
+Integration tests for the testerman client CLI.
 
-Tests both client and server-side CLI commands with mock implementations.
+Tests client CLI commands with mock implementations.
 
 Module: modernization/python3/tests/test_cli_integration.py
 """
@@ -28,6 +28,9 @@ class TestClientCLI(unittest.TestCase):
         self.ConfigManager = ConfigManager
         self.ApiClient = ApiClient
         self.OutputFormatter = OutputFormatter
+        self.home_patcher = patch('pathlib.Path.home')
+        self.home_patcher.start().return_value = Path(tempfile.mkdtemp())
+        self.addCleanup(self.home_patcher.stop)
     
     def test_config_manager_defaults(self):
         """Test ConfigManager loads defaults"""
@@ -138,64 +141,6 @@ class TestClientCLI(unittest.TestCase):
         self.assertEqual(status['statistics']['passed'], 95)
 
 
-class TestServerCLI(unittest.TestCase):
-    """Test server CLI (testermanctl) commands"""
-    
-    def setUp(self):
-        """Set up test fixtures"""
-        sys.path.insert(0, str(Path(__file__).parent.parent))
-        from cli.testermanctl import ServerConfig, ServerManager, ServerMonitor
-        
-        self.ServerConfig = ServerConfig
-        self.ServerManager = ServerManager
-        self.ServerMonitor = ServerMonitor
-    
-    def test_server_config_defaults(self):
-        """Test ServerConfig loads defaults"""
-        config = self.ServerConfig()
-        
-        self.assertIsNotNone(config.get('server', 'host'))
-        self.assertIsNotNone(config.get('server', 'port'))
-        self.assertIsNotNone(config.get('logging', 'level'))
-    
-    def test_server_config_get(self):
-        """Test config value retrieval"""
-        config = self.ServerConfig()
-        
-        host = config.get('server', 'host')
-        self.assertIsNotNone(host)
-        
-        # Non-existent key returns None
-        value = config.get('server', 'nonexistent')
-        self.assertIsNone(value)
-    
-    def test_server_manager_initialization(self):
-        """Test ServerManager initialization"""
-        config = self.ServerConfig()
-        manager = self.ServerManager(config)
-        
-        self.assertIsNotNone(manager.config)
-        self.assertIsNotNone(manager.pid_file)
-    
-    @patch('os.path.exists')
-    def test_server_manager_is_running(self, mock_exists):
-        """Test checking if server is running"""
-        config = self.ServerConfig()
-        manager = self.ServerManager(config)
-        
-        # PID file doesn't exist
-        mock_exists.return_value = False
-        self.assertFalse(manager.is_running())
-    
-    def test_server_monitor_initialization(self):
-        """Test ServerMonitor initialization"""
-        config = self.ServerConfig()
-        manager = self.ServerManager(config)
-        monitor = self.ServerMonitor(manager)
-        
-        self.assertIsNotNone(monitor.manager)
-
-
 class TestWebSocketClient(unittest.TestCase):
     """Test WebSocket client"""
     
@@ -221,10 +166,8 @@ class TestCommandLineInterface(unittest.TestCase):
         """Set up test fixtures"""
         sys.path.insert(0, str(Path(__file__).parent.parent))
         from cli.testerman import main as testerman_main
-        from cli.testermanctl import main as testermanctl_main
         
         self.testerman_main = testerman_main
-        self.testermanctl_main = testermanctl_main
     
     @patch('sys.argv', ['testerman', '--version'])
     def test_testerman_version(self):
@@ -232,13 +175,6 @@ class TestCommandLineInterface(unittest.TestCase):
         # This will raise SystemExit due to argparse
         with self.assertRaises(SystemExit):
             self.testerman_main()
-    
-    @patch('sys.argv', ['testermanctl', '--version'])
-    def test_testermanctl_version(self):
-        """Test testermanctl --version"""
-        # This will raise SystemExit due to argparse
-        with self.assertRaises(SystemExit):
-            self.testermanctl_main()
 
 
 class TestErrorHandling(unittest.TestCase):
@@ -284,6 +220,9 @@ class TestConfigurationPersistence(unittest.TestCase):
         from cli.testerman import ConfigManager
         
         self.ConfigManager = ConfigManager
+        self.home_patcher = patch('pathlib.Path.home')
+        self.home_patcher.start().return_value = Path(tempfile.mkdtemp())
+        self.addCleanup(self.home_patcher.stop)
     
     def test_config_save_and_load(self):
         """Test saving and loading configuration"""

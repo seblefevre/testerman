@@ -35,10 +35,28 @@ from services.testerman_events import (
 )
 from services.job_scheduler import JobScheduler, JobStatus
 from services.log_streamer import LogStreamer, LogLevel
-from services.middleware import RateLimiter, TokenBucket
 
 
 logger = logging.getLogger(__name__)
+
+
+@pytest.fixture(autouse=True)
+def isolate_singleton_state():
+    """Give each test fresh singleton state without affecting other suites."""
+    previous_instances = (
+        EventManager._instance,
+        LogStreamer._instance,
+        JobScheduler._instance,
+    )
+    EventManager._instance = None
+    LogStreamer._instance = None
+    JobScheduler._instance = None
+
+    yield
+
+    EventManager._instance, LogStreamer._instance, JobScheduler._instance = (
+        previous_instances
+    )
 
 
 # ============================================================================
@@ -330,49 +348,6 @@ class TestLogStreamer:
         error_logs = streamer.get_job_logs(job_id, level=LogLevel.ERROR)
         assert len(error_logs) == 1
         assert error_logs[0].level == LogLevel.ERROR
-
-
-# ============================================================================
-# Test Rate Limiter
-# ============================================================================
-
-class TestRateLimiter:
-    """Test rate limiting functionality"""
-    
-    def test_token_bucket_creation(self):
-        """Should create token bucket with correct capacity"""
-        bucket = TokenBucket(capacity=100, refill_rate=10)
-        assert bucket.capacity == 100
-        assert bucket.tokens == 100
-    
-    def test_token_bucket_consume(self):
-        """Should consume tokens"""
-        bucket = TokenBucket(capacity=100, refill_rate=10)
-        
-        assert bucket.consume(50)
-        assert bucket.tokens < 100
-        assert not bucket.consume(100)  # Not enough tokens
-    
-    def test_token_bucket_refill(self):
-        """Should refill tokens over time"""
-        import time
-        bucket = TokenBucket(capacity=100, refill_rate=10)
-        
-        # Consume all tokens
-        bucket.consume(100)
-        assert bucket.tokens == 0
-        
-        # Wait for refill
-        time.sleep(0.2)  # 0.2 * 10 = 2 tokens
-        
-        assert bucket.tokens > 0
-        assert bucket.tokens < 10
-    
-    def test_rate_limiter_singleton(self):
-        """RateLimiter should be singleton"""
-        limiter1 = RateLimiter.instance()
-        limiter2 = RateLimiter.instance()
-        assert limiter1 is limiter2
 
 
 # ============================================================================

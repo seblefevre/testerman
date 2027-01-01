@@ -45,7 +45,7 @@ class TestCoreIntegration:
         
         assert 'log.timestamp' != formatted
         assert isinstance(formatted, str)
-        assert '20230101' in formatted
+        assert formatted == '2023-01-01T00:00:00Z'
 
     def test_versions_with_config(self):
         """Versions should be retrievable and storable in config."""

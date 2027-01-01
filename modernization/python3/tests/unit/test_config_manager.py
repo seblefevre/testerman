@@ -164,14 +164,14 @@ class TestConfigManagerPersistent:
         assert cm.get('test.value') == 'actual_value'
 
     def test_set_with_transform(self):
-        """Should apply transform function to actual values."""
+        """Should apply transform function when committing a user value."""
         cm = ConfigManager.instance()
         cm.register(
             'test.doubled',
             10,
             xform=lambda x: x * 2
         )
-        cm.set_actual('test.doubled', 5)
+        cm.set_user('test.doubled', 5, autoCommit=True)
         # Transform is applied: 5 * 2 = 10
         assert cm.get('test.doubled') == 10
 
