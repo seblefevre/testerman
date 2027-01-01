@@ -1,0 +1,301 @@
+#!/usr/bin/env python
+
+##
+# Slighty modified by Sebastien Lefevre:
+# - supports basic implicit/explicit tagging
+#   on command line (waiting for a correct implementation that uses "IMPLICIT TAGS"
+#   statement in ASN.1 definitions)
+# - substitutes '_' to '-' in all Python identifiers (compiler.py now
+#   only generates unmodified name strings)
+# - updates ENUM syntax to preserve ASN.1 definition naming (using a dict
+#   instead of keyword args)
+##
+
+import sys
+try:
+    from . import visitor
+    from . import compiler
+except ImportError:  # Support direct execution of the legacy compiler CLI.
+    import visitor
+    import compiler
+import time
+
+
+def _python_identifier(name):
+    return name.replace('-', '_')
+
+
+class Visitor:
+	def __init__ (self, defined_dict, source_name, indent = 0, tags_def = 'EXPLICIT'):
+		self.source_name = source_name
+		self.defined_dict  = defined_dict
+		self.tags_def = tags_def
+		self.indent_lev = 0
+		self.assignments = {}
+		self.dependencies = {}
+		self.pyquotes = []
+		self.defined_dict = defined_dict
+		self.name_ctr = 0
+		self.text = ''
+	def save (self):
+		so_far = self.text
+		self.text = ''
+		return so_far
+	def restore (self, text):
+		self.text = text
+	def output (self, data):
+		self.text += data
+	def finish (self):
+		self.output_assignments ()
+		self.output_pyquotes ()
+		print(self.text)
+	def spaces (self):
+		return " " * (4 * self.indent_lev)
+	def indent (self):
+		self.indent_lev += 1
+	def outdent (self):
+		self.indent_lev -= 1
+		assert (self.indent_lev >= 0)
+	def register_assignment (self, ident, val, dependencies):
+		if ident in self.assignments:
+			raise Exception("Duplicate assignment for %s " % ident)
+		if ident in self.defined_dict:
+			raise Exception("cross-module duplicates for %s " % ident)
+		self.defined_dict [ident] = 1
+		self.assignments[ident] = val
+		self.dependencies [ident] = dependencies
+#		self.output ("#%s depends on %s" % (ident, str (dependencies))
+	def register_pyquote (self, val):
+		self.pyquotes.append (val)
+	def output_assignments (self):
+		# XXX topo-sorting should be in main compiler
+		already_output = {}
+		text_list = []
+		assign_keys = list(self.assignments.keys())
+		to_output_count = len (assign_keys)
+		while 1:
+			any_output = 0
+			for ident in sorted(self.assignments):
+				if ident in already_output:
+					continue
+				ok = 1
+				for d in self.dependencies [ident]:
+					if (d not in already_output and
+						d in assign_keys):
+						ok = 0
+				if ok:
+					text_list.append ("%s=%s" % (ident.replace('-', '_'),
+												self.assignments [ident]))
+					already_output [ident] = 1
+					any_output = 1
+					to_output_count -= 1
+					assert (to_output_count >= 0)
+			if not any_output:
+				if to_output_count == 0:
+					break
+				# OK, we detected a cycle
+				cycle_ident_list = []
+				cycle_list = []
+				for ident in sorted(self.assignments):
+					if ident not in already_output:
+						text_list.append ('%s = asn1.Promise("%s")' %
+										  (_python_identifier(ident), ident))
+						cycle_ident_list.append (ident)
+						depend_list = [d for d in self.dependencies[ident] if d in assign_keys]
+						cycle_list.append ("%s(%s)" % (ident.replace('-', '_'), ",".join (depend_list)))
+
+				text_list.append ("# Cycle XXX " + ",".join (cycle_list))
+				for ident in cycle_ident_list:
+					text_list.append("%s=%s" % (_python_identifier(ident), self.assignments[ident]))
+
+				text_list.append ("_promises_dict = {")
+				for ident in cycle_ident_list:
+					text_list.append ("'%s' : %s," % (ident, _python_identifier(ident)))
+				text_list.append ("}")
+				text_list.append ("asn1.fulfill_promises (_promises_dict)")
+				break
+
+		self.output ("\n".join (text_list))
+		self.output ("\n")
+	def output_pyquotes (self):
+		self.output ("\n".join (self.pyquotes))
+		self.output ("\n")
+	def make_new_name (self):
+		self.name_ctr += 1
+		return "_compiler_generated_name_%d" % (self.name_ctr,)
+	def set_walker (self, walker):
+		self.walker = walker
+	def visit_saving (self, node):
+		text = self.save ()
+		self.walker.dispatch (node)
+		s = self.text
+		self.restore (text)
+		return s
+
+	def visitModule (self, node):
+		self.tag_def = node.tag_def.dfl_tag # XXX or prepass to propagate def tag throughout
+
+		# XXX handle node.imports, node.exports, node.ident.assigned_ident
+		self.output ("#module %s None\n" % (node.ident.name,))
+		# XXX none to handle back-compat comparing
+		return node.assign_list
+	def visitType_Assign (self, node):
+		dep_dict = {}
+		compiler.calc_dependencies (node.val, dep_dict, 0)
+		depend_list = list(dep_dict.keys ())
+		s = self.visit_saving (node.val)
+		self.register_assignment (node.name.name, s,  depend_list)
+
+	def visitValue_Assign (self, node):
+		self.output ("#Value_assign")
+	def visitPyQuote (self, node):
+		self.register_pyquote (node.val)
+	def handleNamedNumList (self, node):
+		def mk_named_num (nn):
+			return "('%s',%s)" % (nn.ident, nn.val)
+		names = ",".join (map (mk_named_num, node.named_list))
+		lo = None
+		hi = None
+		if hasattr (node, 'subtype'):
+			assert (len (node.subtype) == 1) # XXX take intersection
+			st = node.subtype [0]
+			if isinstance (st, compiler.ValueRange):
+				lo = st.lo
+				hi = st.hi
+			# XXX might also be size (for bitstrings)
+		self.output ("asn1.%s_class ([%s],%s,%s)" % (node.asn1_typ, names,
+													 lo, hi))
+	visitInteger = handleNamedNumList
+	visitBitString = handleNamedNumList
+
+	def visitType_Ref (self, node):
+		self.output (node.name.replace('-', '_'))
+
+	def visitSet_Of(self, node):
+		s = self.visit_saving (node.val)
+		self.output ('%sasn1.SET_OF (%s)' % (self.spaces (), s)) # XXX handle node.size_constr
+
+	def visitSequence_Of(self, node):
+		s = self.visit_saving (node.val)
+		self.output ('%sasn1.SEQUENCE_OF (%s)' % (self.spaces (), s.replace('-', '_'))) # XXX handle node.size_constr
+
+	def visitTag (self, node):
+		s = self.visit_saving (node.typ)
+		val = node.tag.num
+		typ = node.tag_typ.upper()
+		if typ == 'DEFAULT':
+			typ = self.tags_def # XXX should propagate in compiler
+		tag_str =  'asn1.%s(%d,cls=asn1.%s_FLAG)' % (typ, val, node.tag.cls)
+
+		self.output ('asn1.TYPE(%s,%s)' % (tag_str, s))
+	def visitEnum (self, node):
+		def strify_one (named_num):
+			return "'%s':%s" % (named_num.ident, named_num.val)
+		self.output ("asn1.ENUM({%s})" % ",".join (map (strify_one, node.val)))
+	def visitBaseType (self, node):
+		self.output ("asn1.%s" % node.val)
+	def visitLiteral (self, node):
+		self.output (node.val)
+	def mk_seq_or_choice_str (self, node):
+		self.indent ()
+		def visit_list (l):
+			slist = list(map (self.visit_saving, l))
+			return (",\n%s"% self.spaces ()).join (slist)
+
+		mainstr = visit_list (node.elt_list)
+		if node.ext_list != None:
+			extstr = visit_list (node.ext_list)
+		else:
+			extstr = None
+		self.outdent ()
+		return (mainstr, extstr)
+	def visitSequence (self, node):
+		seq_name = getattr (node, 'sequence_name', None)
+		seq_name = repr (seq_name)
+		(seqstr, extstr) = self.mk_seq_or_choice_str (node)
+		self.output ("%sasn1.SEQUENCE ([%s], seq_name = %s)" %
+					 (self.spaces (),seqstr, seq_name))
+# XXX should output extstr
+	def visitChoice (self, node):
+		(ch_str, ext_str) = self.mk_seq_or_choice_str (node)
+		self.output ("%sasn1.CHOICE ([%s])" % (self.spaces (), ch_str))
+# XXX should output extstr
+
+	def visitElementType (self, node):
+		# we have elt_type, val= named_type, maybe default=, optional=
+		# named_type node: either ident = or typ =
+		# need to dismember these in order to generate Python output syntax.
+		nt = node.val
+		assert (nt.type == 'NamedType')
+		optflag = node.optional
+#		assert (node.default == None) # XXX add support for DEFAULT!
+
+		tagstr = 'None'
+		identstr = nt.ident
+		typstr = self.visit_saving (nt.typ)
+		self.output ("('%s',%s,%s,%d,%s)" % (identstr, tagstr,typstr.replace('-', '_'), optflag, repr(node.default)))
+	def visitNamedType (self, node):
+		typstr = self.visit_saving (node.typ)
+		if node.ident != None:
+			identstr = node.ident
+		else:
+			if hasattr (node.typ, 'val'):
+				identstr = node.typ.val # unnamed choice arms default to name of type
+			elif hasattr (node.typ, 'name'):
+				identstr = node.typ.name
+			else:
+				identstr = self.make_new_name ()
+		self.output ("('%s',None,%s)" % (identstr, typstr))
+
+	def visitSubtype (self, node):
+		pass
+#		self.output ("#Ignoring subtype typ: %s" % repr(node)) # XXX
+#		self.walker.dispatch (node.typ)
+	def visitConstraint (self, node):
+		pass
+#		self.output ("#Ignoring constraint: %s" % repr(node))
+#		self.walker.dispatch (node.subtype.typ)
+
+def parse_and_output (s, fn, defined_dict, tags_def, asn1_import='from . import Yapasn1 as asn1'):
+	ast = compiler.yacc.parse (s)
+	time_str = time.strftime("%a, %d %b %Y %H:%M:%S +0000", time.gmtime())
+	print("""# Auto-generated at %s
+# with the following command line:
+# %s --%s %s
+%s""" % (time_str, sys.argv[0], tags_def, fn, asn1_import))
+	for module in ast:
+		assert (module.type == 'Module')
+		visit_instance = Visitor (defined_dict, fn, 0, tags_def.upper())
+		walker = visitor.ASTWalk ()
+		visit_instance.set_walker (walker)
+		walker.preorder (module, visit_instance)
+		visit_instance.finish ()
+
+
+def usage():
+	print("Usage:")
+	print(" %s --explicit|--implicit <files> ...")
+	print()
+	print("Generates a Yapasn1-compatible syntax tree definition file, using")
+	print("either EXPLICIT or IMPLICIT default tags")
+	sys.exit(1)
+
+if __name__ == '__main__':
+	if len(sys.argv) < 3:
+		usage()
+
+	try:
+		default_tag = sys.argv[1][2:]
+	except:
+		usage()
+
+	if not default_tag in [ 'explicit', 'implicit' ]:
+		usage()
+
+	defined_dict = {}
+	# Generated declarations live beside Yapasn1.py in the shared plugin tree.
+	asn1_import = 'from . import Yapasn1 as asn1'
+	for fn in sys.argv [2:]:
+		with open (fn, "r", encoding="utf-8") as f:
+			parse_and_output (f.read (), fn, defined_dict, default_tag, asn1_import)
+		compiler.lexer.lineno = 1

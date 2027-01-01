@@ -206,6 +206,89 @@ def sgn(value):
     return (value > 0) - (value < 0)
 
 
+def fulfill_promises(promises):
+    """Resolve forward references after generated assignments are complete."""
+    seen = set()
+
+    def visit(node):
+        if id(node) in seen:
+            return
+        seen.add(id(node))
+        if isinstance(node, Promise):
+            node._promise_target = promises[node._promise_name]
+            visit(node._promise_target)
+            return
+        if isinstance(node, SequenceSyntaxNode):
+            children = [field[1] for field in node._fields]
+        elif isinstance(node, SequenceOfSyntaxNode):
+            children = [node._syntaxNode]
+        elif isinstance(node, ChoiceSyntaxNode):
+            children = [choice[1] for choice in node._choices]
+        else:
+            children = []
+        for child in children:
+            visit(child)
+
+    for node in promises.values():
+        visit(node)
+
+
+class Promise:
+    """Lazy forward reference used by generated recursive declarations."""
+
+    def __init__(self, name):
+        self._promise_name = name
+        self._promise_target = None
+        self._implicit_tag = None
+        self._explicit_tag = None
+
+    def _resolve(self):
+        if self._promise_target is None:
+            raise BerEncodingError("Unresolved ASN.1 forward reference %s" % self._promise_name)
+        return self._promise_target
+
+    def set_implicit_tag(self, tag):
+        self._implicit_tag = tag
+
+    def set_explicit_tag(self, tag):
+        self._explicit_tag = tag
+
+    def fulfill_promises(self, promises):
+        fulfill_promises(promises)
+
+    def __str__(self):
+        if self._promise_target is None:
+            return "Promise(%s)" % self._promise_name
+        return str(self._promise_target)
+
+    def match_tag(self, tag):
+        if self._explicit_tag is not None:
+            return match_tag(self._explicit_tag, tag)
+        if self._implicit_tag is not None:
+            return match_tag(self._implicit_tag, tag)
+        return self._resolve().match_tag(tag)
+
+    def _tagged_target(self):
+        target = copy.copy(self._resolve())
+        if self._implicit_tag is not None:
+            target.set_implicit_tag(self._implicit_tag)
+        if self._explicit_tag is not None:
+            target.set_explicit_tag(self._explicit_tag)
+        return target
+
+    def encode_ber(self, content, context):
+        return self._tagged_target().encode_ber(content, context)
+
+    def decode_ber(self, tag, buf, context):
+        return self._tagged_target().decode_ber(tag, buf, context)
+
+    def extract_element(self, buf):
+        return self._resolve().extract_element(buf)
+
+    def value_from_str(self, value):
+        return self._resolve().value_from_str(value)
+
+
 class SyntaxNode:
     def __init__(self, base_tag, name=None):
         self._base_tag = base_tag
@@ -293,6 +376,10 @@ class SyntaxNode:
 
     def value_from_str(self, value):
         return None
+
+    def fulfill_promises(self, promises):
+        """Compatibility with the legacy generated fulfillment call."""
+        fulfill_promises(promises)
 
 
 class BooleanSyntaxNode(SyntaxNode):
@@ -730,7 +817,12 @@ def IMPLICIT(value, cls=CONTEXT_FLAG):
 
 
 def TYPE(tag, syntaxNode):
-    result = copy.deepcopy(syntaxNode)
+    if isinstance(syntaxNode, Promise):
+        # A resolved promise can point back into its own syntax graph.  Copy
+        # only the proxy so tagging never recursively deep-copies that graph.
+        result = copy.copy(syntaxNode)
+    else:
+        result = copy.deepcopy(syntaxNode)
     explicit, flags, value = tag
     if explicit:
         result.set_explicit_tag((flags, value))

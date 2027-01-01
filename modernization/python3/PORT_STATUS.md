@@ -39,6 +39,8 @@ Migrated codecs (Python 3, registered in generated TEs):
 - `xer.lite`, `xer.noprolog`, `xer.iso`, `xer.canonical` (`XerLite.py`)
 - GSM 03.38 alphabet conversion helpers (`gsm0338.py`)
 - BER runtime and generated ASN.1 declarations (`plugins/codecs/ber`)
+- Python 3 ASN.1 compiler and bundled PLY lexer/parser (`plugins/codecs/ber`),
+  including package-relative generated imports and recursive type references
 - ASN.1 source definitions copied unchanged to `plugins/codecs/ber/asn`
 - `map.RoutingInfoForSM-Arg`, `map.RoutingInfoForSM-Res`,
   `map.MT-ForwardSM-Arg`, `map.MT-ForwardSM-Res`,
@@ -54,9 +56,12 @@ Deferred codecs and reasons:
   implementation is needed before porting them.
 - `sua`: legacy `xdrlib` is unavailable on Python 3.14; its XDR packing needs
   a Python 3 replacement or a separate compatibility implementation.
-- The legacy ASN.1 compiler (`compiler.py`, `py_output.py`, bundled PLY) is not
-  needed to use the ported generated declarations, but remains a separate
-  optional migration if new ASN.1 modules must be generated.
+- The legacy ASN.1 grammar still has limitations shared with the Python 2
+  compiler: unnumbered OID components, value assignments, operation/error
+  macros, and some extension syntax are rejected. Cross-module `IMPORTS` are
+  parsed but not emitted by the legacy generator. The compiler supports the
+  self-contained declarations used by the ported BER codecs; these grammar
+  limitations remain separate work if broader ASN.1 generation is required.
 
 Major things to do:
 
